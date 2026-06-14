@@ -7,7 +7,8 @@ import { useEffect } from 'react';
 import type { ClientMessage, Flight, FlightEvent, ServerMessage } from '@/types';
 import { useFlightsStore } from '@/store/flights';
 import { useConnectionStore } from '@/store/connection';
-import { useBackendStore } from '@/store/backend';
+import { useBackendStore, FATAL_CODES } from '@/store/backend';
+import { useToastStore } from '@/store/toasts';
 
 interface LiveFlight extends Flight {
   phaseStartedAt: number; // client clock (performance.now) when current phase began
@@ -108,7 +109,10 @@ export function useLiveFlights(enabled: boolean): void {
     raf = requestAnimationFrame(loop);
 
     const connect = () => {
-      ws = new WebSocket(`ws://${location.hostname}:8090`);
+      // Token only present when the server is bound beyond loopback (it rides
+      // the page URL from the server's printed link).
+      const token = new URLSearchParams(location.search).get('token');
+      ws = new WebSocket(`ws://${location.hostname}:8090${token ? `/?token=${token}` : ''}`);
       ws.onopen = () => {
         conn.setReconnecting(false);
         backend.setOnline(true);
@@ -137,7 +141,13 @@ export function useLiveFlights(enabled: boolean): void {
         } else if (msg.type === 'log') {
           downloadNdjson(msg.ndjson);
         } else if (msg.type === 'error') {
-          backend.setError({ code: msg.code, message: msg.message });
+          // Fatal (blocking overlay) + sudo banner stay sticky in the error
+          // field; transient capture hiccups surface as a self-dismissing toast.
+          if (FATAL_CODES.has(msg.code) || msg.code === 'capture_permission') {
+            backend.setError({ code: msg.code, message: msg.message });
+          } else {
+            useToastStore.getState().push(msg.message, 'warn');
+          }
         }
       };
       ws.onerror = () => ws?.close();
