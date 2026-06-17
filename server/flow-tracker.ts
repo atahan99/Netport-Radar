@@ -8,12 +8,38 @@ import { classify } from '../src/lib/classify';
 import { liveryColor } from '../src/lib/livery';
 import { geoLookup, resolveHostname, type RawPacket } from './capture';
 import { lookupProcess } from './process-names';
+import {
+  DNS_HOLD_MS,
+  HOLD_IDLE_MS,
+  DESCENT_MS,
+  STALE_MS,
+  CLOSED_TTL_MS,
+  EMIT_MIN_MS,
+  TICK_MS,
+} from './config';
+import {
+  isLoopback,
+  isMulticast,
+  isPrivate,
+  lanCity,
+  hashIp,
+  callsign,
+  resetCallsigns,
+  flagEmoji,
+} from './net-utils';
 
-const DNS_HOLD_MS = 2000;
-const HOLD_IDLE_MS = 5000;
-const DESCENT_MS = 2000;
-const STALE_MS = 120_000;
-const CLOSED_TTL_MS = 30_000;
+// DoH can't be seen by DPI (the DNS lives inside TLS, so frame.protocols shows
+// only tls/http2 → detected as HTTPS). When the SNI/hostname is a known public
+// resolver, reclassify to DoH (→ drone, DNS family). List-based, not DPI.
+const DOH_HOSTS = new Set([
+  'dns.google',
+  'cloudflare-dns.com',
+  'one.one.one.one',
+  'mozilla.cloudflare-dns.com',
+  'dns.quad9.net',
+  'doh.opendns.com',
+  'dns.nextdns.io',
+]);
 
 interface Flow {
   flight: Flight;
@@ -27,46 +53,16 @@ interface Flow {
   hostnameResolved: boolean;
   processResolved: boolean;
   lastEmittedBytes: number;
+  lastEmittedBps: number;
+  lastEmitAt: number;
   bps: { t: number; bytes: number }[]; // rolling 3s window
-}
-
-function isLoopback(ip: string): boolean {
-  return ip.startsWith('127.') || ip === '::1' || ip.startsWith('0:0:0:0:0:0:0:1');
-}
-
-function isPrivate(ip: string): boolean {
-  if (ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('169.254.')) return true;
-  const m = ip.match(/^172\.(\d+)\./);
-  if (m && +m[1] >= 16 && +m[1] <= 31) return true;
-  const l = ip.toLowerCase();
-  return l.startsWith('fe80:') || l.startsWith('fc') || l.startsWith('fd');
-}
-
-// Multicast (224–239.x, IPv6 ff00::/8) + broadcast — local discovery chatter
-// (SSDP, mDNS, …). Dropped like loopback so it never becomes a "flight".
-function isMulticast(ip: string): boolean {
-  if (ip === '255.255.255.255') return true;
-  const first = parseInt(ip, 10);
-  if (first >= 224 && first <= 239) return true;
-  return ip.toLowerCase().startsWith('ff');
-}
-
-let counter = 0;
-function callsign(proto: string): string {
-  const prefix = (proto.replace(/[^A-Za-z]/g, '').slice(0, 3) || 'NET').toUpperCase();
-  const hex = ((counter++ * 2654435761) % 0x10000).toString(16).toUpperCase().padStart(4, '0');
-  return `${prefix}-${hex}`;
-}
-
-function flagEmoji(cc: string): string {
-  if (!/^[A-Za-z]{2}$/.test(cc)) return '';
-  return String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
 }
 
 export interface FlowTrackerOpts {
   getHomeAirports: () => HomeAirport[];
   onEvent: (e: FlightEvent) => void;
   onSourceIp: (ip: string) => void; // feed home-airport detection
+  selfProbeIps?: Set<string>; // geo-lookup provider IPs — never become flights
 }
 
 export class FlowTracker {
@@ -74,7 +70,7 @@ export class FlowTracker {
   private timer: ReturnType<typeof setInterval>;
 
   constructor(private opts: FlowTrackerOpts) {
-    this.timer = setInterval(() => this.tick(), 250);
+    this.timer = setInterval(() => this.tick(), TICK_MS);
   }
 
   stop() {
@@ -83,17 +79,22 @@ export class FlowTracker {
 
   clear(): void {
     this.flows.clear();
+    resetCallsigns();
   }
 
   ingest(p: RawPacket): void {
     // never shown/logged: loopback + multicast/broadcast (local discovery chatter)
     if (isLoopback(p.srcIp) || isLoopback(p.dstIp) || isMulticast(p.dstIp)) return;
+    // self-noise: reverse-DNS (ours + the OS's) shouldn't appear as DNS flights
+    if (p.host && (p.host.endsWith('.in-addr.arpa') || p.host.endsWith('.ip6.arpa'))) return;
 
     const out = p.direction === 'outbound';
     const localIp = out ? p.srcIp : p.dstIp;
     const localPort = out ? p.srcPort : p.dstPort;
     const remoteIp = out ? p.dstIp : p.srcIp;
     const remotePort = out ? p.dstPort : p.srcPort;
+    // the one geo-lookup we make at boot shouldn't show up as a flight
+    if (this.opts.selfProbeIps?.has(remoteIp)) return;
     const key = `${localIp}:${localPort}>${remoteIp}:${remotePort}:${p.protocol}`;
 
     if (out) this.opts.onSourceIp(localIp);
@@ -120,6 +121,7 @@ export class FlowTracker {
       flow.hostnameResolved = true;
       f.hostnameResolved = true;
       if (flow.opened) this.opts.onEvent({ event: 'hostname', id: f.id, hostname: p.host, sni: p.host });
+      this.maybeReclassifyDoH(flow);
     }
     // data resumes → back to cruise
     if (flow.opened && f.phase === 'hold') this.setPhase(flow, 'cruise');
@@ -136,9 +138,38 @@ export class FlowTracker {
     const geo = geoLookup(remoteIp);
     const home = this.resolveHome(localIp);
     const lan = isPrivate(remoteIp);
-    // LAN dst has no GeoIP — park it at home (the LAN orbit visual is deferred).
-    const dstLat = geo ? geo.lat : home?.lat ?? 0;
-    const dstLng = geo ? geo.lng : home?.lng ?? 0;
+
+    // Destination placement (the display must not lie about where this goes):
+    //  • LAN → park at home, it orbits there (Phase 5 LAN orbit).
+    //  • known geo → real coords.
+    //  • public but un-geolocatable → a deterministic "unknown shelf" in the
+    //    mid-Atlantic with country '??' — honest "somewhere, location unknown",
+    //    never confused with home/LAN.
+    let dstLat: number;
+    let dstLng: number;
+    let country: string;
+    let city: string;
+    let flag: string;
+    if (lan) {
+      dstLat = home?.lat ?? 0;
+      dstLng = home?.lng ?? 0;
+      country = 'LAN';
+      city = lanCity(remoteIp);
+      flag = '';
+    } else if (geo) {
+      dstLat = geo.lat;
+      dstLng = geo.lng;
+      country = geo.country;
+      city = geo.city || 'Unknown';
+      flag = flagEmoji(geo.country);
+    } else {
+      const j = hashIp(remoteIp);
+      dstLat = -5 + (j % 1000) / 100; // -5..5
+      dstLng = -30 + (Math.floor(j / 1000) % 1600) / 100; // -30..-14
+      country = '??';
+      city = 'Unknown location';
+      flag = '';
+    }
 
     const flight: Flight = {
       id: callsign(p.detectedProtocol),
@@ -156,11 +187,11 @@ export class FlowTracker {
       homeAirportId: home?.id ?? 'primary',
       dstLat,
       dstLng,
-      country: geo?.country ?? (lan ? 'LAN' : 'XX'),
-      countryFlag: geo ? flagEmoji(geo.country) : '',
-      city: geo?.city || (lan ? 'Local network' : 'Unknown'),
+      country,
+      countryFlag: flag,
+      city,
       org: geo?.org ?? 'Unknown',
-      asn: '',
+      asn: geo?.asn ?? '',
       hostname: remoteIp,
       sni: undefined,
       aircraftType: classify(p.detectedProtocol, 0, 0),
@@ -191,6 +222,7 @@ export class FlowTracker {
         // owning process is still unknown.
         if (!flow.processResolved) flow.flight.liveryColor = liveryColor(name);
         if (flow.opened) this.opts.onEvent({ event: 'hostname', id: flow.flight.id, hostname: name });
+        this.maybeReclassifyDoH(flow);
       });
     }
 
@@ -204,6 +236,8 @@ export class FlowTracker {
       hostnameResolved: false,
       processResolved: false,
       lastEmittedBytes: -1,
+      lastEmittedBps: -1,
+      lastEmitAt: 0,
       bps: [],
     };
     this.resolveProcess(flow);
@@ -228,6 +262,23 @@ export class FlowTracker {
     f.liveryColor = liveryColor(proc.process);
     flow.processResolved = true;
     return true;
+  }
+
+  // SNI/hostname revealed a known DoH resolver → it's DNS traffic, not HTTPS.
+  private maybeReclassifyDoH(flow: Flow): void {
+    const f = flow.flight;
+    if (f.detectedProtocol === 'DoH') return;
+    const host = (f.sni || f.hostname || '').toLowerCase();
+    if (!DOH_HOSTS.has(host)) return;
+    f.detectedProtocol = 'DoH';
+    f.aircraftType = classify('DoH', f.bytesTotal, f.durationMs);
+    if (flow.opened) {
+      this.opts.onEvent({
+        event: 'updated',
+        id: f.id,
+        patch: { detectedProtocol: f.detectedProtocol, aircraftType: f.aircraftType },
+      });
+    }
   }
 
   private setPhase(flow: Flow, phase: FlightPhase): void {
@@ -298,9 +349,16 @@ export class FlowTracker {
         this.setPhase(flow, 'hold');
       }
 
-      // throttled metric update
-      if (f.bytesTotal !== flow.lastEmittedBytes) {
+      // throttled metric update — fires when bytes or rate changed (so the rate
+      // decays to 0 on an idle flow) but at most once a second per flow. Phase,
+      // hostname, recolor, opened and closed events stay immediate.
+      if (
+        (f.bytesTotal !== flow.lastEmittedBytes || f.bytesPerSec !== flow.lastEmittedBps) &&
+        now - flow.lastEmitAt >= EMIT_MIN_MS
+      ) {
         flow.lastEmittedBytes = f.bytesTotal;
+        flow.lastEmittedBps = f.bytesPerSec;
+        flow.lastEmitAt = now;
         this.opts.onEvent({
           event: 'updated',
           id: f.id,
