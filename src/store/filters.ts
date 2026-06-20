@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import type { ThemeName } from '@/lib/themes';
 
 export type DnsDensity = 'sample' | 'all' | 'none';
 export type Direction = 'both' | 'outbound' | 'inbound';
@@ -48,7 +49,9 @@ export interface FilterState {
   airportFilter: AirportFilter;
   // View
   viewMode: ViewMode;
+  theme: ThemeName;
   filterDrawerOpen: boolean;
+  legendOpen: boolean;
   // Flight-card position — per view so each can default differently
   cardAnchor2d: CardAnchorMode; // default 'anchored'
   cardAnchor3d: CardAnchorMode; // default 'docked'
@@ -60,10 +63,23 @@ export interface FilterState {
   setIsolatedCountry: (c: string | null) => void;
   setAirportFilter: (f: AirportFilter) => void;
   setViewMode: (m: ViewMode) => void;
+  setTheme: (t: ThemeName) => void;
   toggleCardAnchor: () => void; // flips the mode for the active viewMode
   toggleFilterDrawer: () => void;
+  setLegend: (open: boolean) => void;
+  toggleLegend: () => void;
+  resetKey: (key: FilterDataKey) => void; // reset one filter to its default
   reset: () => void;
 }
+
+// Filter data keys (no view/card state) — resettable individually via the chips.
+export type FilterDataKey =
+  | BooleanFilterKey
+  | 'dnsDensity'
+  | 'direction'
+  | 'appSearch'
+  | 'isolatedCountry'
+  | 'airportFilter';
 
 const DEFAULTS = {
   showHTTPS: true,
@@ -84,6 +100,7 @@ const DEFAULTS = {
   isolatedCountry: null as string | null,
   airportFilter: 'all' as AirportFilter,
   viewMode: '2d' as ViewMode,
+  theme: 'midnight' as ThemeName,
   cardAnchor2d: 'anchored' as CardAnchorMode,
   cardAnchor3d: 'docked' as CardAnchorMode,
 };
@@ -93,6 +110,7 @@ export const useFiltersStore = create<FilterState>()(
     (set) => ({
       ...DEFAULTS,
       filterDrawerOpen: false,
+      legendOpen: false,
 
       toggle: (key) => set((s) => ({ [key]: !s[key] }) as Partial<FilterState>),
       setDnsDensity: (dnsDensity) => set({ dnsDensity }),
@@ -101,6 +119,7 @@ export const useFiltersStore = create<FilterState>()(
       setIsolatedCountry: (isolatedCountry) => set({ isolatedCountry }),
       setAirportFilter: (airportFilter) => set({ airportFilter }),
       setViewMode: (viewMode) => set({ viewMode }),
+      setTheme: (theme) => set({ theme }),
       toggleCardAnchor: () =>
         set((s) =>
           s.viewMode === '2d'
@@ -108,12 +127,17 @@ export const useFiltersStore = create<FilterState>()(
             : { cardAnchor3d: s.cardAnchor3d === 'anchored' ? 'docked' : 'anchored' },
         ),
       toggleFilterDrawer: () => set((s) => ({ filterDrawerOpen: !s.filterDrawerOpen })),
+      setLegend: (legendOpen) => set({ legendOpen }),
+      toggleLegend: () => set((s) => ({ legendOpen: !s.legendOpen })),
+      resetKey: (key) => set({ [key]: DEFAULTS[key] } as Partial<FilterState>),
       reset: () => set({ ...DEFAULTS }),
     }),
     {
       name: 'netport-filters',
       storage: createJSONStorage(() => sessionStorage),
-      // Persist preferences only — not the transient drawer-open state.
+      // Persist preferences only — NOT the transient drawer state, and NOT
+      // appSearch/isolatedCountry (U1): a fresh tab should never start with
+      // hidden traffic the user can't see they enabled last session.
       partialize: (s) => ({
         showHTTPS: s.showHTTPS,
         showHTTP: s.showHTTP,
@@ -129,10 +153,9 @@ export const useFiltersStore = create<FilterState>()(
         showIPv6: s.showIPv6,
         dnsDensity: s.dnsDensity,
         direction: s.direction,
-        appSearch: s.appSearch,
-        isolatedCountry: s.isolatedCountry,
         airportFilter: s.airportFilter,
         viewMode: s.viewMode,
+        theme: s.theme,
         cardAnchor2d: s.cardAnchor2d,
         cardAnchor3d: s.cardAnchor3d,
       }),

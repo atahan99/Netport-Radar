@@ -8,26 +8,11 @@ import { mapRef, globeRef } from '@/lib/view-refs';
 import { flightEndpoints } from '@/lib/arc';
 import { interpolateArc } from '@/lib/interpolate';
 import { protocolBadgeClass, PROTOCOL_LABELS } from '@/lib/classify';
+import { fmtBytes, fmtRate, fmtDur } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Flight, HomeAirport } from '@/types';
 
 const GLOBE_R = 100;
-
-function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
-  if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`;
-  return `${(n / 1073741824).toFixed(2)} GB`;
-}
-function fmtRate(bps: number): string {
-  if (bps < 1024) return `${Math.round(bps)} B/s`;
-  if (bps < 1048576) return `${(bps / 1024).toFixed(1)} KB/s`;
-  return `${(bps / 1048576).toFixed(2)} MB/s`;
-}
-function fmtDur(ms: number): string {
-  const s = Math.floor(ms / 1000);
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-}
 
 interface ScreenPos {
   x: number;
@@ -187,19 +172,19 @@ export default function FlightCard() {
 
       <div className="grid grid-cols-4 gap-1 border-t border-zinc-800 px-3 py-2 text-center font-mono text-[11px]">
         <div>
-          <div className="text-zinc-500">Dur</div>
+          <div className="text-zinc-400">Dur</div>
           <div className="text-zinc-200">{fmtDur(f.durationMs)}</div>
         </div>
         <div>
-          <div className="text-zinc-500">Speed</div>
+          <div className="text-zinc-400">Speed</div>
           <div className="text-zinc-200">{fmtRate(f.bytesPerSec)}</div>
         </div>
         <div>
-          <div className="text-zinc-500">TX</div>
+          <div className="text-zinc-400">TX</div>
           <div className="text-zinc-200">{fmtBytes(f.bytesTx)}</div>
         </div>
         <div>
-          <div className="text-zinc-500">RX</div>
+          <div className="text-zinc-400">RX</div>
           <div className="text-zinc-200">{fmtBytes(f.bytesRx)}</div>
         </div>
       </div>

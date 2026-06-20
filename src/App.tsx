@@ -1,6 +1,8 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useFiltersStore } from '@/store/filters';
+import { useFlightsStore } from '@/store/flights';
+import { applyTheme } from '@/lib/themes';
 import { useDemoFlights } from '@/lib/demo';
 import { useLiveFlights } from '@/lib/live';
 import MapView from '@/components/MapView';
@@ -11,10 +13,11 @@ import ArrivalsBoard from '@/components/ArrivalsBoard';
 import RadarHUD from '@/components/RadarHUD';
 import MetricsStrip from '@/components/MetricsStrip';
 import ReconnectingOverlay from '@/components/ReconnectingOverlay';
-import CaptureBanner from '@/components/CaptureBanner';
+import NoticeStack from '@/components/NoticeStack';
 import StartupOverlay from '@/components/StartupOverlay';
-import Toasts from '@/components/Toasts';
 import ErrorBoundary from '@/components/ErrorBoundary';
+import FilterChips from '@/components/FilterChips';
+import Legend from '@/components/Legend';
 
 // Code-split the 3D globe: it pulls in the ~3 MB three.js chunk, which the
 // default 2D map + first paint shouldn't have to carry. Loaded on first switch.
@@ -26,6 +29,27 @@ export default function App() {
   const demo = import.meta.env.VITE_DEMO === '1';
   useDemoFlights(demo);
   useLiveFlights(!demo);
+
+  // Apply the selected color theme (map filter, globe atmosphere, HUD accent, bg).
+  const theme = useFiltersStore((s) => s.theme);
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  // Esc priority: close the legend, else the filter drawer, else deselect.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const f = useFiltersStore.getState();
+      if (f.legendOpen) f.setLegend(false);
+      else if (f.filterDrawerOpen) f.toggleFilterDrawer();
+      else if (useFlightsStore.getState().selectedFlightId) {
+        useFlightsStore.getState().selectFlight(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-black">
@@ -47,22 +71,27 @@ export default function App() {
         )}
       </ErrorBoundary>
 
-      {/* Wordmark behind the HUD */}
-      <div className="pointer-events-none absolute inset-x-0 top-5 z-0 text-center text-sm font-semibold tracking-[0.35em] text-zinc-700">
+      {/* Wordmark behind the HUD — tinted by the active theme accent */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-5 z-0 text-center text-sm font-semibold tracking-[0.35em]"
+        style={{ color: 'var(--theme-accent, #3f3f46)', opacity: 0.4 }}
+      >
         NETPORT·RADAR
       </div>
 
-      {/* HUD overlays */}
-      <div className="absolute left-4 top-4 z-10">
+      {/* HUD overlays — radar hides on very narrow viewports */}
+      <div className="absolute left-4 top-4 z-10 hidden min-[700px]:block">
         <RadarHUD />
       </div>
-      <div className="absolute right-4 top-4 z-20">
+      <div className="absolute right-4 top-4 z-20 flex flex-col items-end gap-2">
         <MetricsStrip />
+        <FilterChips />
       </div>
+      <Legend />
       <div className="absolute bottom-4 left-4 z-10">
         <DeparturesBoard />
       </div>
-      <div className="absolute bottom-4 right-4 z-10">
+      <div className="absolute bottom-4 right-4 z-10 hidden min-[900px]:block">
         <ArrivalsBoard />
       </div>
 
@@ -72,11 +101,8 @@ export default function App() {
       {/* Filter drawer (shadcn Sheet) */}
       <FilterPanel />
 
-      {/* Capture-layer banner (e.g. needs sudo) — WS is up but no packets */}
-      <CaptureBanner />
-
-      {/* Transient runtime notifications (interface down, capture hiccups) */}
-      <Toasts />
+      {/* Capture banner (sudo) + transient toasts, stacked top-center */}
+      <NoticeStack />
 
       {/* Reconnecting overlay — shown when the WS to the server drops */}
       <ReconnectingOverlay />
