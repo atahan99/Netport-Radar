@@ -11,6 +11,7 @@ import { lifecyclePose, type Pose } from '@/lib/lifecycle';
 import { reducedMotion } from '@/lib/motion';
 import { showTip, hideTip, flightTipText } from '@/lib/tooltip';
 import { THEME_BY_ID, type Theme } from '@/lib/themes';
+import { recolorValue } from '@/lib/map-recolor';
 import { AIRCRAFT_ICONS, AIRCRAFT_SIZE } from '@/lib/icons';
 import { mapRef } from '@/lib/view-refs';
 import type { Flight, HomeAirport } from '@/types';
@@ -20,15 +21,8 @@ type PaintSnap = { prop: string; value: unknown };
 // Genuinely recolor the dark-matter vector layers per theme (by layer type), or
 // restore the captured originals when the theme has no recolor (Midnight/Positron).
 function recolorMap(map: maplibregl.Map, snaps: Map<string, PaintSnap>, theme: Theme): void {
-  const rc = theme.mapRecolor;
   for (const [id, snap] of snaps) {
-    let val = snap.value;
-    if (rc) {
-      if (snap.prop === 'background-color') val = rc.background;
-      else if (snap.prop === 'fill-color') val = id.includes('water') ? rc.water : rc.land;
-      else if (snap.prop === 'line-color') val = rc.line;
-      else if (snap.prop === 'text-color') val = rc.text;
-    }
+    const val = recolorValue(snap.prop, id, theme.mapRecolor) ?? snap.value;
     try {
       map.setPaintProperty(id, snap.prop, val as string);
     } catch {
@@ -148,6 +142,14 @@ function makeHomeEl(home: HomeAirport): HTMLDivElement {
 
 export default function MapView() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const theme = useFiltersStore((s) => s.theme);
+  // Ref-backed theme state shared between the map-setup effect and the
+  // theme-change effect below: the pristine basemap paint snapshot + the last
+  // base style we applied (to decide recolor-in-place vs. full setStyle).
+  const themeCtl = useRef<{ snaps: Map<string, PaintSnap>; lastStyle: string | object }>({
+    snaps: new Map(),
+    lastStyle: (THEME_BY_ID[useFiltersStore.getState().theme] ?? THEME_BY_ID.midnight).mapStyle,
+  });
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -166,9 +168,6 @@ export default function MapView() {
     const markers = new Map<string, maplibregl.Marker>();
     const homeMarkers: maplibregl.Marker[] = [];
     let loaded = false;
-    let currentTheme = initialTheme;
-    let lastStyle: string | object = initialTheme.mapStyle;
-    let paintSnaps = new Map<string, PaintSnap>();
 
     function renderHome(homeAirports: HomeAirport[]) {
       for (const m of homeMarkers) m.remove();
@@ -316,27 +315,17 @@ export default function MapView() {
     map.on('mouseleave', 'dests', () => (map.getCanvas().style.cursor = ''));
 
     // style.load fires on the initial load AND after every setStyle (theme swap).
+    // Snapshot the pristine basemap paint BEFORE adding our overlay so recolor
+    // never touches the arc/dest layers (they keep their data-driven colors).
     map.on('style.load', () => {
       loaded = true;
+      themeCtl.current.snaps = snapshotPaint(map);
       addOverlay();
-      paintSnaps = snapshotPaint(map);
-      recolorMap(map, paintSnaps, currentTheme);
+      const t = THEME_BY_ID[useFiltersStore.getState().theme] ?? THEME_BY_ID.midnight;
+      themeCtl.current.lastStyle = t.mapStyle;
+      recolorMap(map, themeCtl.current.snaps, t);
       renderHome(useFlightsStore.getState().homeAirports);
       update();
-    });
-
-    // Theme: recolor in place when the base style is unchanged, else setStyle
-    // (style.load re-adds the overlay + re-snapshots + recolors).
-    const unsubTheme = useFiltersStore.subscribe((st, prev) => {
-      if (st.theme === prev.theme) return;
-      const t = THEME_BY_ID[st.theme] ?? THEME_BY_ID.midnight;
-      currentTheme = t;
-      if (t.mapStyle !== lastStyle) {
-        lastStyle = t.mapStyle;
-        map.setStyle(t.mapStyle as maplibregl.StyleSpecification);
-      } else {
-        recolorMap(map, paintSnaps, t);
-      }
     });
 
     map.on('click', () => useFlightsStore.getState().selectFlight(null));
@@ -363,13 +352,34 @@ export default function MapView() {
     return () => {
       unsubFlights();
       unsubFilters();
-      unsubTheme();
       cancelAnimationFrame(frameRaf);
       hideTip();
       mapRef.current = null;
       map.remove();
     };
   }, []);
+
+  // Apply the theme on change: recolor in place when the base style is unchanged
+  // (instant, no tile reload), else setStyle (its style.load re-adds the overlay,
+  // re-snapshots, and recolors). Driven by a React effect off the store value so
+  // it reliably fires — the previous manual store.subscribe closure did not.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const t = THEME_BY_ID[theme] ?? THEME_BY_ID.midnight;
+    if (t.mapStyle !== themeCtl.current.lastStyle) {
+      themeCtl.current.lastStyle = t.mapStyle;
+      map.setStyle(t.mapStyle as maplibregl.StyleSpecification);
+    } else {
+      // Recolor unconditionally. Do NOT gate on map.isStyleLoaded(): the arc
+      // GeoJSON source is re-set every ~100ms, so isStyleLoaded() is false most
+      // of the time and would skip the recolor (it only took effect on reload).
+      // setPaintProperty needs only the style to exist; recolorMap's per-layer
+      // try/catch swallows the rare "style not ready" case (initial mount).
+      recolorMap(map, themeCtl.current.snaps, t);
+      map.triggerRepaint();
+    }
+  }, [theme]);
 
   // Outer div owns the absolute-inset sizing; the inner div is MapLibre's
   // container (MapLibre forces position:relative on it, which would cancel
