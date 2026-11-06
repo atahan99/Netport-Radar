@@ -15,8 +15,10 @@ import type { Flight, HomeAirport } from '@/types';
 
 const GLOBE_R = 100;
 
+// Width leaves room for the board beside it in the bottom row:
+// 360px board + 2×16px padding + 8px gap + 8px slack (300px board below 900px).
 const CARD_CLASS =
-  'pointer-events-auto z-30 w-[340px] max-w-[min(340px,calc(100vw-560px))] overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-950/95 shadow-2xl ring-1 ring-black/40 backdrop-blur-sm max-[899px]:max-w-[min(340px,calc(100vw-300px))]';
+  'hud-panel pointer-events-auto z-30 w-[340px] max-w-[min(340px,calc(100vw-408px))] overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-950/95 shadow-2xl ring-1 ring-black/40 backdrop-blur-sm max-[900px]:max-w-[min(340px,calc(100vw-348px))]';
 
 interface ScreenPos {
   x: number;
@@ -51,7 +53,7 @@ function anchoredPos(f: Flight, home: HomeAirport | undefined, is2d: boolean): S
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div className="text-[9px] uppercase tracking-wider text-zinc-600">{label}</div>
+      <div className="text-[10px] uppercase tracking-wider text-zinc-500">{label}</div>
       <div className="font-mono text-[11px] tabular-nums text-zinc-200">{value}</div>
     </div>
   );
@@ -122,7 +124,7 @@ function CardBody({
       </div>
       <div className="flex items-center gap-2 border-t border-zinc-800/80 px-3 py-2 font-mono text-[11px]">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[9px] uppercase tracking-wider text-zinc-600">{home?.label ?? 'Your PC'}</div>
+          <div className="truncate text-[10px] uppercase tracking-wider text-zinc-500">{home?.label ?? 'Your PC'}</div>
           <div className="truncate text-zinc-300">{f.srcIp}:{f.srcPort}</div>
         </div>
         <div className="flex shrink-0 flex-col items-center px-1 leading-none text-zinc-600">
@@ -130,7 +132,7 @@ function CardBody({
           <span className="mt-0.5 text-[9px]">{f.direction === 'inbound' ? '←' : '→'}</span>
         </div>
         <div className="min-w-0 flex-1 text-right">
-          <div className="truncate text-[9px] uppercase tracking-wider text-zinc-600">{f.country} {f.countryFlag}</div>
+          <div className="truncate text-[10px] uppercase tracking-wider text-zinc-500">{f.country} {f.countryFlag}</div>
           <div className="truncate text-zinc-300">{f.dstIp}:{f.dstPort}</div>
         </div>
       </div>
@@ -214,7 +216,7 @@ export default function FlightCard() {
 
   const f = flights.find((x) => x.id === selectedId);
   if (!f) {
-    // Keep the flex slot so departures/arrivals stay pinned to the edges.
+    // Keep the flex slot so the board stays pinned left.
     return <div className="min-w-0 flex-1" aria-hidden />;
   }
 
@@ -234,10 +236,11 @@ export default function FlightCard() {
     />
   );
 
-  // Docked: centered in the flex gap between departures and arrivals.
+  // Docked: bottom-right on medium widths, centered once there's room, and
+  // never overlapping the board (both live in one flex row).
   if (mode === 'docked') {
     return (
-      <div className="flex min-w-0 flex-1 justify-center">
+      <div className="flex min-w-0 flex-1 justify-end min-[1300px]:justify-center">
         <div
           ref={cardRef}
           role="dialog"

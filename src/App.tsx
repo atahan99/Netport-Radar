@@ -9,8 +9,7 @@ import { useDemoFlights } from '@/lib/demo';
 import { useLiveFlights } from '@/lib/live';
 import FlightCard from '@/components/FlightCard';
 import FilterPanel from '@/components/FilterPanel';
-import DeparturesBoard from '@/components/DeparturesBoard';
-import ArrivalsBoard from '@/components/ArrivalsBoard';
+import { Board } from '@/components/Board';
 import RadarHUD from '@/components/RadarHUD';
 import MetricsStrip from '@/components/MetricsStrip';
 import ReconnectingOverlay from '@/components/ReconnectingOverlay';
@@ -19,6 +18,7 @@ import StartupOverlay from '@/components/StartupOverlay';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import FilterChips from '@/components/FilterChips';
 import Legend from '@/components/Legend';
+import About from '@/components/About';
 import SceneAnnouncer from '@/components/SceneAnnouncer';
 import FpsOverlay from '@/components/FpsOverlay';
 import SessionStats from '@/components/SessionStats';
@@ -77,12 +77,26 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         const f = useFiltersStore.getState();
-        if (f.legendOpen) f.setLegend(false);
+        if (f.aboutOpen) f.setAbout(false);
+        else if (f.legendOpen) f.setLegend(false);
         else if (f.filterDrawerOpen) f.toggleFilterDrawer();
         else if (useFlightsStore.getState().selectedFlightId) {
           useFlightsStore.getState().selectFlight(null);
         }
         return;
+      }
+      // Single-key shortcuts: F filters, L legend, G 2D/3D. Never while typing
+      // or with a modifier held (Shift+F is the dev FPS overlay).
+      const typing = (() => {
+        const el = document.activeElement as HTMLElement | null;
+        return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+      })();
+      if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        const f = useFiltersStore.getState();
+        const k = e.key.toLowerCase();
+        if (k === 'f') return f.toggleFilterDrawer();
+        if (k === 'l') return f.toggleLegend();
+        if (k === 'g') return f.setViewMode(f.viewMode === '2d' ? '3d' : '2d');
       }
       // [ / ] step backward / forward through the on-screen flights — keyboard
       // access to planes (the canvas markers aren't individually focusable).
@@ -119,15 +133,6 @@ export default function App() {
         </Suspense>
       </ErrorBoundary>
 
-      {/* Wordmark behind the HUD — tinted by the active theme accent (decorative) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-5 z-0 text-center text-sm font-semibold tracking-[0.35em]"
-        style={{ color: 'var(--theme-accent, #3f3f46)', opacity: 0.4 }}
-      >
-        NETPORT·RADAR
-      </div>
-
       {/* HUD overlays — radar hides on very narrow viewports */}
       <div className="absolute left-4 top-4 z-10 hidden min-[700px]:block">
         <RadarHUD />
@@ -138,15 +143,13 @@ export default function App() {
         <FilterChips />
       </div>
       <Legend />
-      {/* Bottom row: departures · docked flight card · arrivals */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex items-end justify-between gap-2 px-4">
+      <About />
+      {/* Bottom row: tabbed board · docked flight card */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex items-end gap-2 px-4">
         <div className="pointer-events-auto shrink-0">
-          <DeparturesBoard />
+          <Board />
         </div>
         <FlightCard />
-        <div className="pointer-events-auto hidden shrink-0 min-[900px]:block">
-          <ArrivalsBoard />
-        </div>
       </div>
 
       {/* Filter drawer (shadcn Sheet) */}
