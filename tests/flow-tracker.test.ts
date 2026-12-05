@@ -536,7 +536,7 @@ describe('resource bounds', () => {
     tracker.stop();
   });
 
-  it('budgets evictions for inbound floods but always admits outbound flows', async () => {
+  it('budgets evictions per tick, with more room for outbound flows', async () => {
     const { MAX_FLOWS } = await import('../server/config');
     const { tracker } = setup();
     const inbound = (i: number) =>
@@ -547,6 +547,10 @@ describe('resource bounds', () => {
     expect(remotes().filter((s) => s.includes('172.16.')).length).toBe(50); // budget spent
     tracker.ingest(pkt({ dstIp: '8.8.8.8', host: 'real.example' })); // outbound, still same tick
     expect(remotes().some((s) => s.includes('8.8.8.8'))).toBe(true);
+    for (let i = 0; i < 300; i++) tracker.ingest(udp(MAX_FLOWS + i)); // outbound flood: bounded too
+    const flood = new Set(Array.from({ length: 300 }, (_, i) => udp(MAX_FLOWS + i).dstIp));
+    const admitted = [...flowsOf(tracker).values()].filter((f) => flood.has(f.flight.dstIp)).length;
+    expect(admitted).toBe(200 - 51); // 4x budget minus the 50 inbound + 1 outbound already spent
     tracker.stop();
   });
 });
