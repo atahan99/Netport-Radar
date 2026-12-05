@@ -4,7 +4,7 @@
 // the phase + elapsed time, mirroring the demo's rAF loop.
 
 import { useEffect } from 'react';
-import type { ClientMessage } from '@/types';
+import { WS_PORT, type ClientMessage } from '@/types';
 import { useFlightsStore } from '@/store/flights';
 import { useConnectionStore } from '@/store/connection';
 import { useBackendStore, FATAL_CODES } from '@/store/backend';
@@ -112,7 +112,7 @@ export function useLiveFlights(enabled: boolean): void {
       useDiagnosticsStore.getState().setWsState('connecting');
       const token = sessionStorage.getItem(TOKEN_KEY);
       const sock = new WebSocket(
-        `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:8090${token ? `/?token=${encodeURIComponent(token)}` : ''}`,
+        `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:${WS_PORT}${token ? `/?token=${encodeURIComponent(token)}` : ''}`,
       );
       ws = sock;
       // Every handler checks it still belongs to the current socket: a socket

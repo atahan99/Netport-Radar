@@ -1,5 +1,6 @@
 import { OctagonAlert } from 'lucide-react';
 import { useBackendStore, FATAL_CODES } from '@/store/backend';
+import { WS_PORT } from '@/types';
 
 interface Fix {
   title: string;
@@ -17,9 +18,9 @@ const FIXES: Record<string, Fix> = {
     link: { href: 'https://www.wireshark.org/download.html', label: 'Download Wireshark' },
   },
   port_in_use: {
-    title: 'Port 8090 is already in use',
+    title: `Port ${WS_PORT} is already in use`,
     body: 'Another process is holding the capture WebSocket port — likely a second Netport-Radar. Free it, then restart:',
-    command: 'lsof -ti tcp:8090 | xargs kill',
+    command: `lsof -ti tcp:${WS_PORT} | xargs kill`,
   },
 };
 
