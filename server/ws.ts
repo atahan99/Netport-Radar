@@ -91,6 +91,8 @@ export class WsHub {
   private flushTimer: ReturnType<typeof setInterval>;
   private ready: boolean;
   private lastError: { code: string; message: string } | null = null;
+  private needsResync = new WeakSet<WebSocket>(); // missed a message → owes a fresh init
+  private exporting = new WeakSet<WebSocket>(); // export frame still draining
   onClient: ((msg: ClientMessage, reply: (m: ServerMessage) => void) => void) | null = null;
 
   constructor(
@@ -122,8 +124,7 @@ export class WsHub {
       // disconnect) must be handled or they bubble up as an uncaught exception
       // and can crash the process. The socket is torn down by ws either way.
       ws.on('error', () => {});
-      this.sendTo(ws, { type: 'init', ...this.getInit() });
-      if (this.lastError) this.sendTo(ws, { type: 'error', ...this.lastError });
+      this.sendInit(ws);
       ws.on('message', (data) => {
         const msg = parseClientMessage(data.toString());
         if (!msg) return;
@@ -176,20 +177,57 @@ export class WsHub {
     this.ready = true;
   }
 
+  // init is authoritative on the client (full reset + reseed); the error
+  // follows because applying init clears the client's sticky error.
+  private sendInit(ws: WebSocket): void {
+    this.sendTo(ws, { type: 'init', ...this.getInit() });
+    if (this.lastError) this.sendTo(ws, { type: 'error', ...this.lastError });
+  }
+
   // Backpressure: a client that stops reading must not grow our buffer without
-  // limit. Skip its batches past 1 MB buffered; disconnect it past 8 MB.
+  // limit. Skip its messages past 1 MB buffered; disconnect it past 8 MB. A
+  // skipped message (e.g. a `closed` event) is never replayed, so a client that
+  // missed one gets a fresh init as soon as it has drained.
   private push(ws: WebSocket, data: string): void {
     if (ws.readyState !== WebSocket.OPEN) return;
+    // A large export legitimately fills the buffer: hold traffic, don't drop the client.
+    if (this.exporting.has(ws)) {
+      this.needsResync.add(ws);
+      return;
+    }
     if (ws.bufferedAmount > WS_DROP_BUFFERED) {
       ws.terminate();
       return;
     }
-    if (ws.bufferedAmount > WS_SKIP_BUFFERED) return;
+    if (ws.bufferedAmount > WS_SKIP_BUFFERED) {
+      this.needsResync.add(ws);
+      return;
+    }
+    if (this.needsResync.delete(ws)) this.sendInit(ws);
     ws.send(data);
   }
 
   private sendTo(ws: WebSocket, msg: ServerMessage): void {
-    this.push(ws, JSON.stringify(msg));
+    if (msg.type === 'log') this.sendExport(ws, JSON.stringify(msg));
+    else this.push(ws, JSON.stringify(msg));
+  }
+
+  // The export (up to ~80 MB) bypasses the slow-client skip so it is never
+  // silently dropped; a client already behind or mid-export gets an explicit error.
+  private sendExport(ws: WebSocket, data: string): void {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (this.exporting.has(ws) || ws.bufferedAmount > WS_SKIP_BUFFERED) {
+      const busy: ServerMessage = {
+        type: 'error',
+        code: 'export_busy',
+        message: 'Export not sent: the connection is busy. Try again in a moment.',
+      };
+      ws.send(JSON.stringify(busy));
+      return;
+    }
+    this.exporting.add(ws);
+    // Fires once the frame is written out, or with an error if the socket closes.
+    ws.send(data, () => this.exporting.delete(ws));
   }
 
   private broadcast(msg: ServerMessage): void {
