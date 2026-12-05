@@ -5,7 +5,7 @@
 
 import type { Flight, FlightEvent, FlightPhase, HomeAirport } from '../src/types';
 import { classify } from '../src/lib/classify';
-import { liveryColor } from '../src/lib/livery';
+import { liveryColor, normalizeProcess } from '../src/lib/livery';
 import { geoLookup, resolveHostname, type RawPacket } from './capture';
 import { lookupProcess } from './process-names';
 import {
@@ -58,6 +58,7 @@ interface Flow {
   hostnameResolved: boolean;
   processResolved: boolean;
   missNoted: boolean; // onProcessMiss already fired for this flow
+  pktProc?: { pid: number; name: string }; // from the packet itself (Wireshark 5 --process-info)
   lastEmittedBytes: number;
   lastEmittedBps: number;
   lastEmitAt: number;
@@ -303,6 +304,7 @@ export class FlowTracker {
     this.advanceBpsRing(flow, now);
     flow.bpsBuckets[flow.bpsBucket % BPS_BUCKET_COUNT] += p.length;
     if (p.tcpFin || p.tcpRst) flow.finRst = true;
+    if (p.pid && p.procName && !flow.pktProc) flow.pktProc = { pid: p.pid, name: p.procName };
     if (p.host && !flow.hostnameResolved) {
       f.hostname = p.host;
       f.sni = p.host;
@@ -434,6 +436,7 @@ export class FlowTracker {
       hostnameResolved: false,
       processResolved: false,
       missNoted: false,
+      pktProc: p.pid && p.procName ? { pid: p.pid, name: p.procName } : undefined,
       lastEmittedBytes: -1,
       lastEmittedBps: -1,
       lastEmitAt: 0,
@@ -464,7 +467,10 @@ export class FlowTracker {
   // emit a recolor patch.
   private resolveProcess(flow: Flow): boolean {
     if (flow.processResolved) return false;
-    const proc = lookupProcess(flow.flight.srcPort, flow.flight.protocol, flow.flight.isIPv6);
+    const pp = flow.pktProc;
+    const proc = pp
+      ? { process: normalizeProcess(pp.name), processRaw: pp.name, pid: pp.pid }
+      : lookupProcess(flow.flight.srcPort, flow.flight.protocol, flow.flight.isIPv6);
     if (!proc) {
       // Young flow with no attribution → boost the lsof cadence. First miss
       // only — re-noting on every tick kept the boost window refreshed forever.

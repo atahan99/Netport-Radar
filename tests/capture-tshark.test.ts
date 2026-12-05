@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseTsharkLine, detectFromFrameProtos, portBasedDetect } from '../server/capture';
+import { parseTsharkLine, parseTsharkVersion, detectFromFrameProtos, portBasedDetect } from '../server/capture';
 
 const LOCAL = new Set(['192.168.1.5', '2001:db8::1']);
 
@@ -7,8 +7,9 @@ const LOCAL = new Set(['192.168.1.5', '2001:db8::1']);
 // 0 ip.src · 1 ip.dst · 2 ipv6.src · 3 ipv6.dst · 4 tcp.srcport · 5 tcp.dstport
 // 6 udp.srcport · 7 udp.dstport · 8 frame.protocols · 9 frame.len
 // 10 tls SNI · 11 dns.qry.name · 12 http.host · 13 tcp.flags.fin · 14 tcp.flags.reset
-function line(f: Record<number, string>): string {
-  return Array.from({ length: 15 }, (_, i) => f[i] ?? '').join('\t');
+// 15 frame.process.pid · 16 frame.process.name (Wireshark 5 only)
+function line(f: Record<number, string>, n = 15): string {
+  return Array.from({ length: n }, (_, i) => f[i] ?? '').join('\t');
 }
 
 describe('parseTsharkLine', () => {
@@ -62,6 +63,25 @@ describe('parseTsharkLine', () => {
     expect(fin!.tcpFin).toBe(true);
     expect(fin!.tcpRst).toBe(false);
     expect(rst!.tcpRst).toBe(true);
+  });
+
+  it('maps Wireshark 5 True/False booleans', () => {
+    const base = { 0: '192.168.1.5', 1: '1.2.3.4', 4: '5', 5: '443', 8: 'eth:ip:tcp' };
+    const fin = parseTsharkLine(line({ ...base, 13: 'True', 14: 'False' }), LOCAL);
+    const none = parseTsharkLine(line({ ...base, 13: 'False', 14: 'False' }), LOCAL);
+    expect(fin!.tcpFin).toBe(true);
+    expect(fin!.tcpRst).toBe(false);
+    expect(none!.tcpFin).toBe(false);
+  });
+
+  it('reads per-packet process fields when present', () => {
+    const base = { 0: '192.168.1.5', 1: '1.2.3.4', 4: '5', 5: '443', 8: 'eth:ip:tcp' };
+    const p = parseTsharkLine(line({ ...base, 15: '1425', 16: 'Google Chrome Helper' }, 17), LOCAL);
+    expect(p!.pid).toBe(1425);
+    expect(p!.procName).toBe('Google Chrome Helper');
+    const old = parseTsharkLine(line(base), LOCAL); // 4.x field set
+    expect(old!.pid).toBeUndefined();
+    expect(old!.procName).toBeUndefined();
   });
 
   it('returns null for empty / header-less lines and never throws on garbage', () => {
@@ -118,5 +138,13 @@ describe('portBasedDetect', () => {
     expect(portBasedDetect('TCP', 443)).toBe('HTTPS');
     expect(portBasedDetect('TCP', 80)).toBe('HTTP');
     expect(portBasedDetect('TCP', 12345)).toBe('TCP');
+  });
+});
+
+describe('parseTsharkVersion', () => {
+  it('reads major/minor from --version output', () => {
+    expect(parseTsharkVersion('TShark (Wireshark) 5.0.0 (v5.0.0-0-gf4f95f36ce2f).\n')).toEqual({ major: 5, minor: 0 });
+    expect(parseTsharkVersion('TShark (Wireshark) 4.2.2 (Git v4.2.2 packaged as 4.2.2-1)')).toEqual({ major: 4, minor: 2 });
+    expect(parseTsharkVersion('')).toBeNull();
   });
 });

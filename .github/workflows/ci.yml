@@ -16,8 +16,11 @@ jobs:
           cache: npm
       # .npmrc sets legacy-peer-deps=true (React 19 peer ranges), honored by npm ci.
       - run: npm ci
-      # tsc (app) + tsc (server) + eslint + vitest — no system capture deps needed:
-      # the capture tests parse fixture strings and ws-hub uses the `ws` package.
+      # Real tshark (+ text2pcap) for tests/tshark-real.test.ts: catches field
+      # output changes across Wireshark versions that fixture strings can't.
+      - run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+      # tsc (app) + tsc (server) + eslint + vitest. Capture parsers run on
+      # fixture strings plus one real tshark pass; no live capture needed.
       - run: npm run check
       # Runtime dependencies only: the shipped code must have no high/critical
       # advisories. Dev-toolchain advisories are reviewed on dependency bumps.
