@@ -127,6 +127,30 @@ describe('WsHub inbound validation', () => {
     ws.close();
   });
 
+  it('reset drops events queued by the old capture', async () => {
+    const { hub, port } = makeHub(null);
+    const { ws, msgs } = await connect(port);
+    hub.enqueue({ event: 'opened', flight: {} } as never);
+    hub.reset();
+    hub.broadcastInit();
+    await new Promise((r) => setTimeout(r, 250)); // > one flush interval
+    expect(msgs.map((m) => m.type)).toEqual(['init', 'reset', 'init']);
+    ws.close();
+  });
+
+  it('a notice reaches connected clients but is not replayed to late joiners', async () => {
+    const { hub, port } = makeHub(null);
+    const first = await connect(port);
+    hub.notice('capture_error', 'table full');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(first.msgs.map((m) => m.type)).toEqual(['init', 'error']);
+    const late = await connect(port);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(late.msgs.map((m) => m.type)).toEqual(['init']);
+    first.ws.close();
+    late.ws.close();
+  });
+
   it('stops replaying an error once cleared', async () => {
     const { hub, port } = makeHub(null);
     hub.error('capture_error', 'restarting');
@@ -149,6 +173,87 @@ describe('WsHub backpressure and readiness', () => {
     expect(slow.send).not.toHaveBeenCalled();
     expect(slow.terminate).not.toHaveBeenCalled();
     expect(stuck.terminate).toHaveBeenCalled();
+  });
+
+  // Fake socket whose bufferedAmount the test controls; records what was sent.
+  const fakeWs = (bufferedAmount = 0) => {
+    const sent: { type: string; code?: string }[] = [];
+    const cbs: ((err?: Error) => void)[] = [];
+    const ws = {
+      readyState: 1,
+      bufferedAmount,
+      sent,
+      cbs,
+      terminate: vi.fn(),
+      send: vi.fn((d: string, cb?: (err?: Error) => void) => {
+        sent.push(JSON.parse(d));
+        if (cb) cbs.push(cb);
+      }),
+    };
+    return ws;
+  };
+  const internals = (hub: WsHub) => {
+    const h = hub as unknown as { push: (ws: unknown, d: string) => void; sendTo: (ws: unknown, m: ServerMessage) => void };
+    return { push: h.push.bind(hub), sendTo: h.sendTo.bind(hub) };
+  };
+  const BATCH = JSON.stringify({ type: 'batch', events: [] });
+
+  it('resyncs a client with a fresh init once it drains after skipped batches', () => {
+    const { hub } = makeHub(null);
+    const { push } = internals(hub);
+    const ws = fakeWs(2 << 20);
+    push(ws, BATCH); // skipped
+    expect(ws.sent).toEqual([]);
+    ws.bufferedAmount = 0;
+    push(ws, BATCH);
+    expect(ws.sent.map((m) => m.type)).toEqual(['init', 'batch']);
+    push(ws, BATCH);
+    expect(ws.sent.map((m) => m.type)).toEqual(['init', 'batch', 'batch']); // one resync only
+  });
+
+  it('never terminates a client while its export is in flight, then resyncs it', () => {
+    const { hub } = makeHub(null);
+    const { push, sendTo } = internals(hub);
+    const ws = fakeWs(0);
+    sendTo(ws, { type: 'log', ndjson: 'x' });
+    expect(ws.sent.map((m) => m.type)).toEqual(['log']);
+    ws.bufferedAmount = 70 << 20; // the export frame itself
+    push(ws, BATCH);
+    expect(ws.terminate).not.toHaveBeenCalled();
+    expect(ws.sent).toHaveLength(1);
+    ws.bufferedAmount = 0;
+    ws.cbs[0](); // export flushed
+    push(ws, BATCH);
+    expect(ws.sent.map((m) => m.type)).toEqual(['log', 'init', 'batch']);
+  });
+
+  it('terminates a client whose export never drains', () => {
+    vi.useFakeTimers();
+    const { hub } = makeHub(null);
+    const { sendTo } = internals(hub);
+    const ws = fakeWs(0);
+    sendTo(ws, { type: 'log', ndjson: 'x' });
+    vi.advanceTimersByTime(60_000);
+    expect(ws.terminate).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('answers an export with an error when the client is too far behind or already exporting', () => {
+    const { hub } = makeHub(null);
+    const { sendTo } = internals(hub);
+    const behind = fakeWs(2 << 20);
+    sendTo(behind, { type: 'log', ndjson: 'x' });
+    expect(behind.sent).toEqual([expect.objectContaining({ type: 'error', code: 'export_busy' })]);
+    const busy = fakeWs(0);
+    sendTo(busy, { type: 'log', ndjson: 'x' });
+    sendTo(busy, { type: 'log', ndjson: 'x' });
+    expect(busy.sent.map((m) => m.type)).toEqual(['log', 'error']);
+    const other = fakeWs(0); // one export in flight hub-wide
+    sendTo(other, { type: 'log', ndjson: 'x' });
+    expect(other.sent.map((m) => m.type)).toEqual(['error']);
+    busy.cbs[0]();
+    sendTo(other, { type: 'log', ndjson: 'x' });
+    expect(other.sent.map((m) => m.type)).toEqual(['error', 'log']);
   });
 
   it('refuses connections until marked ready', async () => {

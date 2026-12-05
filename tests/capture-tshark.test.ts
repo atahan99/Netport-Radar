@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { parseTsharkLine, parseTsharkVersion, detectFromFrameProtos, portBasedDetect } from '../server/capture';
+import { describe, it, expect, vi } from 'vitest';
+import { parseTsharkLine, parseTsharkVersion, detectFromFrameProtos, portBasedDetect, versionProbeIds } from '../server/capture';
 
 const LOCAL = new Set(['192.168.1.5', '2001:db8::1']);
 
@@ -117,6 +117,13 @@ describe('detectFromFrameProtos precedence', () => {
     expect(d('eth:ip:tcp:http3')).toBe('HTTPS');
     expect(d('eth:ipv6:icmpv6')).toBe('ICMPv6');
     expect(d('eth:ip:icmp')).toBe('ICMP');
+    // Whole names only; tshark's real filter names.
+    expect(d('eth:ip:udp:srtcp')).toBe('UDP');
+    expect(d('eth:ip:udp:srtp')).toBe('RTP');
+    expect(d('eth:ip:udp:ike')).toBe('IKEv2'); // Wireshark 5 name
+    expect(d('eth:ip:udp:isakmp')).toBe('IKEv2'); // 4.x name
+    expect(d('eth:ip:tcp:rtmpt')).toBe('RTMP');
+    expect(d('eth:ip:udp:wg')).toBe('WireGuard');
   });
 
   it('sets transport protocol correctly', () => {
@@ -148,5 +155,18 @@ describe('parseTsharkVersion', () => {
     expect(parseTsharkVersion('TShark (Wireshark) 5.0.0 (v5.0.0-0-gf4f95f36ce2f).\n')).toEqual({ major: 5, minor: 0 });
     expect(parseTsharkVersion('TShark (Wireshark) 4.2.2 (Git v4.2.2 packaged as 4.2.2-1)')).toEqual({ major: 4, minor: 2 });
     expect(parseTsharkVersion('')).toBeNull();
+  });
+});
+
+describe('versionProbeIds', () => {
+  it('runs the tshark probe as the sudo user when root, as-is otherwise', () => {
+    vi.stubEnv('SUDO_UID', '501');
+    vi.stubEnv('SUDO_GID', '20');
+    const uid = vi.spyOn(process, 'getuid').mockReturnValue(0);
+    expect(versionProbeIds()).toEqual({ uid: 501, gid: 20 });
+    uid.mockReturnValue(501);
+    expect(versionProbeIds()).toEqual({});
+    uid.mockRestore();
+    vi.unstubAllEnvs();
   });
 });

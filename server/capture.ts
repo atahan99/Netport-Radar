@@ -1,7 +1,7 @@
 // server/capture.ts
-// netport-radar capture backend. Priority: tshark (full DPI) → tcpdump
-// (port-based) → node-pcap (Windows last resort, stub). DPI runs locally —
-// nothing leaves the machine.
+// netport-radar capture backend. Priority: tshark (full dissection) → tcpdump
+// (port-based) → none (the UI shows install instructions). Dissection runs
+// locally — nothing leaves the machine.
 
 import { spawn, execSync, execFileSync, type ChildProcess } from 'child_process';
 import { existsSync } from 'fs';
@@ -14,11 +14,12 @@ import { open as openMmdb, type Reader, type CityResponse, type AsnResponse } fr
 import { LRUCache } from 'lru-cache';
 import type { DetectedProtocol, HomeAirport } from '../src/types';
 import { WS_PORT } from './config';
+import { resolveDropTarget } from './privdrop';
 
 // Our own WS feed must never be captured as traffic.
 const CAPTURE_FILTER = `not port ${WS_PORT}`;
 
-export type CaptureBackend = 'tshark' | 'tcpdump' | 'pcap';
+export type CaptureBackend = 'tshark' | 'tcpdump' | 'none';
 
 export interface RawPacket {
   srcIp: string;
@@ -75,12 +76,23 @@ export function parseTsharkVersion(out: string): { major: number; minor: number 
   return m ? { major: Number(m[1]), minor: Number(m[2]) } : null;
 }
 
+// Under sudo the version probe runs as the invoking user: tshark is the dissector
+// the privilege split keeps away from root, even for --version.
+export function versionProbeIds(): { uid?: number; gid?: number } {
+  const t = resolveDropTarget();
+  return t ? { uid: t.uid, gid: t.gid } : {};
+}
+
 let versionCache: string | null | undefined;
 // Raw `--version` output, or null when tshark is missing. Probed once per process.
 export function tsharkVersionText(): string | null {
   if (versionCache !== undefined) return versionCache;
   try {
-    versionCache = execFileSync(tsharkPath(), ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    versionCache = execFileSync(tsharkPath(), ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      ...versionProbeIds(),
+    });
   } catch {
     versionCache = null;
   }
@@ -100,7 +112,7 @@ export function detectBackend(): CaptureBackend {
   // Force a specific backend (testing the tcpdump path on a tshark machine,
   // and the parser fixtures).
   const override = process.env.NETPORT_BACKEND;
-  if (override === 'tshark' || override === 'tcpdump' || override === 'pcap') return override;
+  if (override === 'tshark' || override === 'tcpdump') return override;
   if (tsharkVersionText() !== null) return 'tshark';
   if (os.platform() !== 'win32') {
     try {
@@ -110,7 +122,7 @@ export function detectBackend(): CaptureBackend {
       /* no tcpdump */
     }
   }
-  return 'pcap';
+  return 'none';
 }
 
 // ── tshark — full DPI via the dissector stack ──────────────────────────────
@@ -172,11 +184,10 @@ function watchStderr(proc: ChildProcess, errRe: RegExp, onError: (msg: string) =
   proc.on('error', (e) => onError(String(e)));
 }
 
-// Spawn a capture/decoder process whose stdout is one packet per line. When
+// Read a capture/decoder process whose stdout is one packet per line. When
 // `input` is given it is piped to stdin (pcap stream from the root broker).
-function spawnLineReader(
-  cmd: string,
-  args: string[],
+function readProcess(
+  proc: ChildProcess,
   parse: (line: string, localIps: Set<string>) => RawPacket | null,
   errRe: RegExp,
   localIps: Set<string>,
@@ -184,7 +195,6 @@ function spawnLineReader(
   onError: (msg: string) => void,
   input?: Readable,
 ): ChildProcess {
-  const proc = spawn(cmd, args, { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
   if (input && proc.stdin) {
     proc.stdin.on('error', () => {}); // decoder exited first (EPIPE) — its exit is reported
     input.on('error', () => proc.kill());
@@ -193,6 +203,19 @@ function spawnLineReader(
   readLines(proc.stdout!, parse, localIps, onPacket);
   watchStderr(proc, errRe, onError);
   return proc;
+}
+
+// Inline capture: spawn the capturer and read its lines.
+function spawnLineReader(
+  cmd: string,
+  args: string[],
+  parse: (line: string, localIps: Set<string>) => RawPacket | null,
+  errRe: RegExp,
+  localIps: Set<string>,
+  onPacket: (p: RawPacket) => void,
+  onError: (msg: string) => void,
+): ChildProcess {
+  return readProcess(spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }), parse, errRe, localIps, onPacket, onError);
 }
 
 // Inline mode: tshark captures and dissects in one process.
@@ -251,47 +274,47 @@ export function detectFromFrameProtos(
   frameProtos: string,
   dstPort: number,
 ): { detectedProtocol: DetectedProtocol; protocol: string } {
+  // Exact protocol names: frame.protocols is a colon list, and substrings misfire
+  // (srt would catch srtcp). RTMP's filter name is rtmpt; Wireshark 5 renamed isakmp to ike.
+  const p = new Set(frameProtos.split(':'));
+  const has = (...names: string[]) => names.some((n) => p.has(n));
   let detectedProtocol: DetectedProtocol = 'Unknown';
 
-  if (frameProtos.includes('wg') || frameProtos.includes('wireguard')) detectedProtocol = 'WireGuard';
-  else if (frameProtos.includes('openvpn')) detectedProtocol = 'OpenVPN';
-  else if (frameProtos.includes('isakmp')) detectedProtocol = 'IKEv2';
-  else if (frameProtos.includes('esp')) detectedProtocol = 'IPSec-ESP';
-  else if (frameProtos.includes('l2tp')) detectedProtocol = 'L2TP';
-  else if (frameProtos.includes('pptp')) detectedProtocol = 'PPTP';
-  else if (frameProtos.includes('gre')) detectedProtocol = 'GRE';
-  else if (frameProtos.includes('vxlan')) detectedProtocol = 'VXLAN';
-  else if (frameProtos.includes('geneve')) detectedProtocol = 'Geneve';
-  else if (frameProtos.includes('quic')) detectedProtocol = frameProtos.includes('dns') ? 'DoQ' : 'QUIC';
+  if (has('wg', 'wireguard')) detectedProtocol = 'WireGuard';
+  else if (has('openvpn')) detectedProtocol = 'OpenVPN';
+  else if (has('ike', 'isakmp')) detectedProtocol = 'IKEv2';
+  else if (has('esp')) detectedProtocol = 'IPSec-ESP';
+  else if (has('l2tp')) detectedProtocol = 'L2TP';
+  else if (has('pptp')) detectedProtocol = 'PPTP';
+  else if (has('gre')) detectedProtocol = 'GRE';
+  else if (has('vxlan')) detectedProtocol = 'VXLAN';
+  else if (has('geneve')) detectedProtocol = 'Geneve';
+  else if (has('quic')) detectedProtocol = has('dns') ? 'DoQ' : 'QUIC';
   // DoT before DoH: dns+tls on 853 would otherwise always match the DoH branch.
-  else if (frameProtos.includes('dns') && frameProtos.includes('tls') && dstPort === 853) detectedProtocol = 'DoT';
-  else if (
-    frameProtos.includes('dns') &&
-    (frameProtos.includes('tls') || frameProtos.includes('http2') || frameProtos.includes('http3'))
-  )
-    detectedProtocol = 'DoH';
-  else if (frameProtos.includes('mdns')) detectedProtocol = 'mDNS';
-  else if (frameProtos.includes('llmnr')) detectedProtocol = 'LLMNR';
-  else if (frameProtos.includes('dns')) detectedProtocol = 'DNS';
-  else if (frameProtos.includes('ssh')) detectedProtocol = 'SSH';
-  else if (frameProtos.includes('rtmp')) detectedProtocol = 'RTMP';
-  else if (frameProtos.includes('rtsp')) detectedProtocol = 'RTSP';
-  else if (frameProtos.includes('srt')) detectedProtocol = 'SRT';
-  else if (frameProtos.includes('rtp')) detectedProtocol = 'RTP';
-  else if (frameProtos.includes('stun') || frameProtos.includes('dtls')) detectedProtocol = 'WebRTC';
-  else if (frameProtos.includes('xmpp')) detectedProtocol = 'XMPP';
-  else if (frameProtos.includes('mqtt')) detectedProtocol = 'MQTT';
-  else if (frameProtos.includes('http2') || frameProtos.includes('http3')) detectedProtocol = 'HTTPS';
-  else if (frameProtos.includes('http')) detectedProtocol = 'HTTP';
-  else if (frameProtos.includes('tls')) detectedProtocol = 'HTTPS';
-  else if (frameProtos.includes('icmpv6')) detectedProtocol = 'ICMPv6';
-  else if (frameProtos.includes('icmp')) detectedProtocol = 'ICMP';
-  else if (frameProtos.includes('tcp')) detectedProtocol = 'TCP';
-  else if (frameProtos.includes('udp')) detectedProtocol = 'UDP';
+  else if (has('dns') && has('tls') && dstPort === 853) detectedProtocol = 'DoT';
+  else if (has('dns') && has('tls', 'http2', 'http3')) detectedProtocol = 'DoH';
+  else if (has('mdns')) detectedProtocol = 'mDNS';
+  else if (has('llmnr')) detectedProtocol = 'LLMNR';
+  else if (has('dns')) detectedProtocol = 'DNS';
+  else if (has('ssh')) detectedProtocol = 'SSH';
+  else if (has('rtmpt', 'rtmp')) detectedProtocol = 'RTMP';
+  else if (has('rtsp')) detectedProtocol = 'RTSP';
+  else if (has('srt')) detectedProtocol = 'SRT';
+  else if (has('rtp', 'srtp')) detectedProtocol = 'RTP';
+  else if (has('stun', 'dtls')) detectedProtocol = 'WebRTC';
+  else if (has('xmpp')) detectedProtocol = 'XMPP';
+  else if (has('mqtt')) detectedProtocol = 'MQTT';
+  else if (has('http2', 'http3')) detectedProtocol = 'HTTPS';
+  else if (has('http')) detectedProtocol = 'HTTP';
+  else if (has('tls')) detectedProtocol = 'HTTPS';
+  else if (has('icmpv6')) detectedProtocol = 'ICMPv6';
+  else if (has('icmp')) detectedProtocol = 'ICMP';
+  else if (has('tcp')) detectedProtocol = 'TCP';
+  else if (has('udp')) detectedProtocol = 'UDP';
 
   let protocol = 'TCP';
-  if (frameProtos.includes('udp')) protocol = 'UDP';
-  if (frameProtos.includes('icmp')) protocol = 'ICMP';
+  if (has('udp')) protocol = 'UDP';
+  if (has('icmp', 'icmpv6')) protocol = 'ICMP';
   return { detectedProtocol, protocol };
 }
 
@@ -382,8 +405,7 @@ export function startCapture(
 ): ChildProcess | null {
   if (backend === 'tshark') return startTshark(iface, localIps, onPacket, onError);
   if (backend === 'tcpdump') return startTcpdump(iface, localIps, onPacket, onError);
-  onError('node-pcap backend not implemented — install Wireshark (tshark) or use tcpdump');
-  return null;
+  return null; // 'none': the supervisor reports no_backend
 }
 
 // ── GeoIP + reverse DNS ────────────────────────────────────────────────────
@@ -550,8 +572,7 @@ export function startRawCapture(
     });
     watchStderr(proc, TCPDUMP_ERR, onError);
   } else {
-    onError('node-pcap backend not implemented — install Wireshark (tshark) or use tcpdump');
-    return null;
+    return null; // 'none': the supervisor reports no_backend
   }
   return proc;
 }
@@ -571,15 +592,28 @@ export function startDecoder(
     readLines(input, parseTcpdumpLine, localIps, onPacket); // already text
     return { stop: () => input.destroy() };
   }
-  // -i - (not -r -): tshark refuses to read a socket as a file; as a live
-  // "interface" it accepts any pcap stream on stdin.
-  const args = ['-i', '-', ...tsharkOutputArgs(processInfoSupported())];
-  const proc = spawnLineReader(tsharkPath(), args, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input);
+  // -r on a real pipe, not -i -: with -i -, tshark hands the stream to its own
+  // dumpcap, which counts Wireshark 5's process-info blocks as packets, and tshark
+  // then stops at the first pause in the stream. -r refuses Node's stdin (a
+  // socketpair), so cat supplies a pipe. Paths go in as $0/$@, never into the script.
+  // Its own spawn: only constants reach this shell. Own process group, so
+  // stop() reaches cat and tshark, not just sh.
+  const args = ['-c', 'cat | exec "$0" "$@"', tsharkPath(), '-r', '/dev/stdin', ...tsharkOutputArgs(processInfoSupported())];
+  const sh = spawn('/bin/sh', args, { stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  const proc = readProcess(sh, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input);
+  const killGroup = () => {
+    try {
+      if (proc.pid) process.kill(-proc.pid);
+    } catch {
+      /* already gone */
+    }
+  };
   let stopped = false;
   // A dissector crash is what the privilege split contains; make it visible and
   // recoverable. Closing the stream makes the broker kill its dumpcap, and the
   // broker's capture supervisor restarts capture (or reports it dead).
   proc.on('exit', (code, signal) => {
+    killGroup(); // a lingering cat
     if (stopped) return;
     input.destroy();
     onError(`Packet decoder exited (${signal ?? `code ${code}`}); restarting capture`);
@@ -588,7 +622,7 @@ export function startDecoder(
     stop: () => {
       stopped = true;
       input.destroy();
-      proc.kill();
+      killGroup();
     },
   };
 }

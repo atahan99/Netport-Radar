@@ -388,6 +388,18 @@ describe('flow lookup (indexed findFlow)', () => {
     tracker.stop();
   });
 
+  it('a flow closed by silence reopens when the same tuple resumes', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ host: 'x.com', length: 100 }));
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(121_000); // stale → closed
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(1);
+    tracker.ingest(pkt({ host: 'x.com', length: 500 }));
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(2);
+    tracker.stop();
+  });
+
   it('closed flows do not receive new packets and do not reopen', async () => {
     const { events, tracker } = setup();
     tracker.ingest(pkt({ host: 'x.com', length: 100 }));
@@ -401,6 +413,54 @@ describe('flow lookup (indexed findFlow)', () => {
     await vi.advanceTimersByTimeAsync(1300);
     expect(events.filter((e) => e.event === 'opened')).toHaveLength(1);
     expect(events.slice(before).filter((e) => e.event === 'updated')).toHaveLength(0);
+    tracker.stop();
+  });
+
+  it('a reconnect right after FIN (old flight not yet closed) gets its own named flight', async () => {
+    // Real order from tshark: conn A's FIN, then conn B's ClientHello in the same tick.
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 55570, host: 'example.com', length: 100 }));
+    tracker.ingest(pkt({ srcPort: 55570, tcpFin: true, length: 50 }));
+    tracker.ingest(pkt({ srcPort: 55573, host: 'example.com', length: 100 }));
+    tracker.ingest(pkt({ srcPort: 55573, length: 200 })); // no SNI on the rest of B
+    await vi.advanceTimersByTimeAsync(300);
+    const b = tracker.snapshot().find((f) => f.srcPort === 55573);
+    expect(b?.hostname).toBe('example.com');
+    expect(b?.bytesTotal).toBe(300);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(2);
+    tracker.stop();
+  });
+
+  it('a reconnect to the same host from a new port while the old flight is closed gets its own named flight', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 50000, dstIp: '93.184.216.34', host: 'example.com', length: 100 }));
+    await vi.advanceTimersByTimeAsync(300);
+    tracker.ingest(pkt({ srcPort: 50000, dstIp: '93.184.216.34', tcpFin: true, length: 0 }));
+    await vi.advanceTimersByTimeAsync(2600); // descent → closed, still in the map for CLOSED_TTL_MS
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(1);
+
+    tracker.ingest(pkt({ srcPort: 50001, dstIp: '93.184.216.34', host: 'example.com', length: 100 }));
+    tracker.ingest(pkt({ srcPort: 50001, dstIp: '93.184.216.34', length: 200 })); // no SNI, same tuple
+    await vi.advanceTimersByTimeAsync(1300);
+    const opens = events.filter((e): e is Extract<FlightEvent, { event: 'opened' }> => e.event === 'opened');
+    expect(opens).toHaveLength(2);
+    expect(opens[1].flight.hostname).toBe('example.com');
+    expect(tracker.snapshot().map((f) => [f.hostname, f.bytesTotal])).toEqual([['example.com', 300]]);
+    tracker.stop();
+  });
+
+  it('a late SNI never rekeys a live flow into a closed one', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 50000, host: 'x.com', length: 100 }));
+    await vi.advanceTimersByTimeAsync(300);
+    tracker.ingest(pkt({ srcPort: 50000, tcpFin: true, length: 0 }));
+    await vi.advanceTimersByTimeAsync(2600); // closed, still under the x.com host key
+    tracker.ingest(pkt({ srcPort: 50001, length: 200 })); // no SNI yet → tuple key
+    await vi.advanceTimersByTimeAsync(2100); // opened
+    tracker.ingest(pkt({ srcPort: 50001, host: 'x.com', length: 50 })); // rekey → host key is the closed flow
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(1);
+    expect(tracker.snapshot().map((f) => [f.hostname, f.bytesTotal])).toEqual([['x.com', 250]]);
     tracker.stop();
   });
 });
@@ -466,16 +526,58 @@ describe('snapshot (init state for reconnecting clients)', () => {
 });
 
 describe('resource bounds', () => {
-  it('stops creating flows at MAX_FLOWS and reports it, while existing flows keep updating', async () => {
+  const udp = (i: number) =>
+    pkt({ srcPort: 1024 + (i % 60000), dstIp: `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`, protocol: 'UDP', detectedProtocol: 'UDP' });
+  const flowsOf = (t: FlowTracker) => (t as unknown as { flows: Map<string, { flight: { dstIp: string } }> }).flows;
+
+  it('at MAX_FLOWS a new flow evicts the oldest never-opened one and reports it', async () => {
     const { MAX_FLOWS } = await import('../server/config');
     const onFlowLimit = vi.fn();
-    const { tracker } = setup({ onFlowLimit });
-    for (let i = 0; i < MAX_FLOWS + 500; i++) {
-      tracker.ingest(pkt({ srcPort: 1024 + (i % 60000), dstIp: `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`, protocol: 'UDP', detectedProtocol: 'UDP' }));
-    }
-    const flows = (tracker as unknown as { flows: Map<string, unknown> }).flows;
+    const { events, tracker } = setup({ onFlowLimit });
+    for (let i = 0; i < MAX_FLOWS; i++) tracker.ingest(udp(i));
+    expect(onFlowLimit).not.toHaveBeenCalled();
+    tracker.ingest(pkt({ dstIp: '8.8.8.8', host: 'real.example' }));
+    const flows = flowsOf(tracker);
     expect(flows.size).toBe(MAX_FLOWS);
+    const ips = [...flows.values()].map((f) => f.flight.dstIp);
+    expect(ips).toContain('8.8.8.8');
+    expect(ips).not.toContain(udp(0).dstIp); // oldest taxi flow went
     expect(onFlowLimit).toHaveBeenCalled();
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(0); // never announced → no event
+    tracker.stop();
+  });
+
+  it('when every slot is an opened flow, evicts the most idle one and closes it on the client', async () => {
+    const { MAX_FLOWS } = await import('../server/config');
+    const { events, tracker } = setup();
+    for (let i = 0; i < MAX_FLOWS; i++) tracker.ingest(udp(i));
+    await vi.advanceTimersByTimeAsync(2100); // all open
+    for (let i = 0; i < MAX_FLOWS; i++) if (i !== 7) tracker.ingest(udp(i)); // #7 is the idlest
+    const victimId = events.find(
+      (e): e is Extract<FlightEvent, { event: 'opened' }> => e.event === 'opened' && e.flight.dstIp === udp(7).dstIp,
+    )!.flight.id;
+    tracker.ingest(pkt({ dstIp: '8.8.8.8', host: 'real.example' }));
+    expect(flowsOf(tracker).size).toBe(MAX_FLOWS);
+    expect(events.filter((e) => e.event === 'closed').map((e) => (e as { id: string }).id)).toEqual([victimId]);
+    expect(tracker.snapshot().some((f) => f.dstIp === udp(7).dstIp)).toBe(false);
+    tracker.stop();
+  });
+
+  it('budgets evictions per tick, with more room for outbound flows', async () => {
+    const { MAX_FLOWS } = await import('../server/config');
+    const { tracker } = setup();
+    const inbound = (i: number) =>
+      pkt({ srcIp: `172.16.${(i >> 8) & 255}.${i & 255}`, dstIp: '192.168.1.5', srcPort: 40000, dstPort: 1024 + i, direction: 'inbound', protocol: 'UDP', detectedProtocol: 'UDP' });
+    for (let i = 0; i < MAX_FLOWS; i++) tracker.ingest(udp(i));
+    for (let i = 0; i < 200; i++) tracker.ingest(inbound(i)); // same tick
+    const remotes = () => [...flowsOf(tracker).values()].map((f) => JSON.stringify(f.flight));
+    expect(remotes().filter((s) => s.includes('172.16.')).length).toBe(50); // budget spent
+    tracker.ingest(pkt({ dstIp: '8.8.8.8', host: 'real.example' })); // outbound, still same tick
+    expect(remotes().some((s) => s.includes('8.8.8.8'))).toBe(true);
+    for (let i = 0; i < 300; i++) tracker.ingest(udp(MAX_FLOWS + i)); // outbound flood: bounded too
+    const flood = new Set(Array.from({ length: 300 }, (_, i) => udp(MAX_FLOWS + i).dstIp));
+    const admitted = [...flowsOf(tracker).values()].filter((f) => flood.has(f.flight.dstIp)).length;
+    expect(admitted).toBe(200 - 51); // 4x budget minus the 50 inbound + 1 outbound already spent
     tracker.stop();
   });
 });

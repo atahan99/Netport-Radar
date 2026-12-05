@@ -89,18 +89,20 @@ function StripButton({
   label,
   shortcut,
   pressed,
+  state,
   children,
 }: {
   onClick: () => void;
   label: string;
   shortcut?: string;
   pressed?: boolean;
+  state?: string; // spoken after the label, e.g. which view is showing
   children: React.ReactNode;
 }) {
   return (
     <button
       onClick={onClick}
-      aria-label={label}
+      aria-label={state ? `${label}, ${state}` : label}
       aria-pressed={pressed}
       style={pressed ? { borderColor: 'var(--theme-accent, #4285f4)', color: 'var(--theme-accent, #4285f4)' } : undefined}
       aria-keyshortcuts={shortcut}
@@ -214,12 +216,12 @@ export default function MetricsStrip() {
       <div className="flex shrink-0 items-center gap-1.5 max-[640px]:hidden">
         <span className="text-emerald-400">↓</span>
         <canvas ref={inCanvas} width={40} height={16} className="block h-4 w-10 shrink-0 opacity-90" />
-        <span className="w-[58px] shrink-0 text-zinc-400">{fmtRate(rates.down)}</span>
+        <span className="w-[12ch] shrink-0 whitespace-nowrap text-zinc-400">{fmtRate(rates.down)}</span>
       </div>
       <div className="flex shrink-0 items-center gap-1.5 max-[640px]:hidden">
         <span className="text-blue-400">↑</span>
         <canvas ref={outCanvas} width={40} height={16} className="block h-4 w-10 shrink-0 opacity-90" />
-        <span className="w-[58px] shrink-0 text-zinc-400">{fmtRate(rates.up)}</span>
+        <span className="w-[12ch] shrink-0 whitespace-nowrap text-zinc-400">{fmtRate(rates.up)}</span>
       </div>
 
       <div className="shrink-0 whitespace-nowrap text-zinc-200">
@@ -265,7 +267,7 @@ export default function MetricsStrip() {
 
       {/* Toolbar groups: view · panels · data · about */}
       <div className="flex shrink-0 items-center gap-1.5">
-        <StripButton onClick={() => setViewMode(viewMode === '2d' ? '3d' : '2d')} label="2D / 3D" shortcut="G">
+        <StripButton onClick={() => setViewMode(viewMode === '2d' ? '3d' : '2d')} label="2D / 3D" state={viewMode === '2d' ? 'showing map' : 'showing globe'} shortcut="G">
           {viewMode === '2d' ? <MapIcon /> : <Globe />}
         </StripButton>
         <StripButton onClick={toggleAggregate} label="Group by country" shortcut="A" pressed={aggregate}>

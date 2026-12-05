@@ -14,8 +14,9 @@ tools), the flow tracker's phase machine and snapshot, the capture supervisor,
 the WebSocket hub's origin/token gate and inbound validation, the static
 server's path confinement, the pcap socket's nonce check, the `lsof` parser and
 retention, and the live client's reconnect and init handling against a fake
-WebSocket. The React views, process wiring in `server/index.ts` and three.js mesh
-construction are checked live instead (below).
+WebSocket. The board, filter panel, filter chips and scene announcer have
+component tests on happy-dom. The map and globe views, process wiring in
+`server/index.ts` and three.js mesh construction are checked live instead (below).
 
 ## Live checks
 
@@ -50,7 +51,7 @@ curl -s --path-as-is -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/../.
 | Mode | Command | Expected process tree |
 | --- | --- | --- |
 | Inline | `npm run server` (with ChmodBPF/`setcap`) | One process as your user; `tshark` and `lsof` run as you |
-| Brokered | `npm run build && sudo npm run serve` | Server and `tshark -i -` as you; broker, `dumpcap` and `lsof` as root |
+| Brokered | `npm run build && sudo npm run serve` | Server and `tshark -r /dev/stdin` as you; broker, `dumpcap` and `lsof` as root |
 | Brokered, tcpdump | `sudo NETPORT_BACKEND=tcpdump npm run serve` | `tcpdump -i <if> -Z <you>` running as you after the drop |
 | No drop | `sudo NETPORT_NO_PRIVDROP=1 npm run serve` | One root process (explicit opt-out) |
 
@@ -80,8 +81,10 @@ tshark isn't installed; CI installs it).
 
 ### Self-noise
 
-The geolocation hosts (`ipapi.co`, `api.ipify.org`) are resolved at
-boot into `selfProbeIps` and never become flights. The flow tracker also drops
+The geolocation hosts (`ipapi.co`, `api.ipify.org`) are resolved into
+`selfProbeIps` around each home lookup, and their traffic is dropped for about
+10 s afterwards. ipapi.co shares Cloudflare anycast IPs, so a permanent filter
+would hide unrelated sites. The flow tracker also drops
 loopback, multicast, and `*.in-addr.arpa` / `*.ip6.arpa` PTR lookups.
 
 ### Browser

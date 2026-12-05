@@ -11,7 +11,8 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
     ignore:
-      # Held after evaluation (see PR #18). three is 0.x, so its minors are breaking.
+      # three is 0.x, so its minors can break: bump by hand after checking the globe
+      # and bundle size (0.187 adopted Dec 2026: +37 KB gzip, same frame rate).
       - dependency-name: three
         update-types: [version-update:semver-minor]
       - dependency-name: typescript

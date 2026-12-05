@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFlightsStore } from '@/store/flights';
 import { useFiltersStore, type BoardTab } from '@/store/filters';
 import { locateFlight } from '@/lib/locate';
@@ -15,7 +15,7 @@ const TABS: { id: BoardTab; label: string }[] = [
   { id: 'inbound', label: 'Arrivals' },
   { id: 'log', label: 'Log' },
 ];
-const IN_COLOR = '#22c55e';
+const IN_COLOR = 'var(--in-color, #22c55e)';
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
 
 // Spoken label for a row — the visible content is terse mono, so spell it out.
@@ -50,8 +50,21 @@ export function Board() {
     inbound: visible.filter((f) => f.direction === 'inbound').slice(0, MAX_ROWS),
     log: visible.slice(0, MAX_ROWS),
   };
+  // Freeze the row order while the pointer is over the list or a row has keyboard
+  // focus (a mouse click also focuses the row, and must not leave it frozen),
+  // so a newer flight can't slide a different row under a click. Frozen rows
+  // keep live data; new flights are held until the freeze ends.
+  const [frozen, setFrozen] = useState<Record<BoardTab, Flight[]> | null>(null);
+  const hold = useRef({ hover: false, focus: false });
+  const setHold = (k: 'hover' | 'focus', on: boolean) => {
+    hold.current[k] = on;
+    if (on) setFrozen((cur) => cur ?? lists);
+    else if (!hold.current.hover && !hold.current.focus) setFrozen(null);
+  };
+  const byId = new Map(flights.map((f) => [f.id, f]));
   const isLog = tab === 'log';
-  const rows = lists[tab];
+  // A flight that left the store mid-freeze keeps its last snapshot in place.
+  const rows = frozen ? frozen[tab].map((s) => byId.get(s.id) ?? s) : lists[tab];
   const activeLabel = TABS.find((t) => t.id === tab)!.label;
   // Roving tabindex: one tab stop for the list (the selected row, else the first).
   const tabStop = rows.some((f) => f.id === selectedId) ? selectedId : rows[0]?.id;
@@ -95,6 +108,14 @@ export function Board() {
           className={cn('hud-scroll overflow-y-auto py-1', isLog ? 'max-h-[240px]' : 'max-h-[196px]')}
           role="listbox"
           aria-label={activeLabel}
+          onPointerEnter={() => setHold('hover', true)}
+          onPointerLeave={() => setHold('hover', false)}
+          onFocus={(e) => {
+            if (e.target.matches(':focus-visible')) setHold('focus', true);
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setHold('focus', false);
+          }}
         >
           {rows.length === 0 && (
             <div className="px-3 py-3 text-center font-mono text-[10px] text-zinc-500">
@@ -129,7 +150,7 @@ export function Board() {
                 className={cn(
                   'flex w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] outline-none hover:bg-zinc-900/70 focus-visible:bg-zinc-900 focus-visible:ring-1 focus-visible:ring-ring',
                   selectedId === f.id && 'bg-zinc-900',
-                  landed && !isLog && 'text-zinc-500 line-through opacity-70',
+                  landed && !isLog && 'text-zinc-500 line-through',
                   isLog && 'border-l-2 text-[10px] leading-snug',
                   isLog && landed && 'opacity-60',
                 )}
@@ -175,15 +196,16 @@ export function Board() {
                     <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: f.liveryColor }} />
                     <span className="w-[76px] shrink-0 whitespace-nowrap text-zinc-300">{f.id}</span>
                     <span className="min-w-0 flex-1 truncate text-zinc-400">
-                      {f.process !== '—' && <span className="text-zinc-300">{f.process} · </span>}
+                      {/* Phones: the host is what tells rows apart; the process is in the card and the label. */}
+                      {f.process !== '—' && <span className="text-zinc-300 max-[480px]:hidden">{f.process} · </span>}
                       {f.hostname}
                     </span>
                     {/* Fixed-width trailing columns (country · phase · VPN slot) so
                     flags and statuses line up whether or not a row has a badge. */}
-                    <span className="flex w-[46px] shrink-0 items-center gap-1 font-mono text-[10px]">
+                    <span className="flex w-[46px] shrink-0 items-center gap-1 font-mono text-[10px] max-[480px]:w-[18px]">
                       {geo}
                       {/* A flag emoji alone is hard to read; ~CC / ?? already show the code. */}
-                      {geo === f.countryFlag && <span className="text-zinc-400">{f.country}</span>}
+                      {geo === f.countryFlag && <span className="text-zinc-400 max-[480px]:hidden">{f.country}</span>}
                     </span>
                     <span className={cn('w-[60px] shrink-0 text-right', PHASE_META[f.phase].textClass)}>
                       {f.phase.toUpperCase()}

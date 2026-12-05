@@ -9,7 +9,7 @@ test('demo mode renders and the main controls work', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.maplibregl-canvas')).toBeVisible();
   await expect(page.getByRole('tab', { name: /departures/i })).toBeVisible();
-  for (const name of ['Filters', 'Legend', 'About and sources', '2D / 3D']) {
+  for (const name of ['Filters', 'Legend', 'About and sources', /^2D \/ 3D/]) {
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   }
 
@@ -29,7 +29,7 @@ test('demo mode renders and the main controls work', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: /^Flight / })).toBeVisible();
 
   // The 3D globe (lazy chunk, WebGL) loads.
-  await page.getByRole('button', { name: '2D / 3D', exact: true }).click();
+  await page.getByRole('button', { name: /^2D \/ 3D/ }).click();
   await expect(page.locator('.scene-container canvas')).toBeVisible({ timeout: 30_000 });
 
   expect(errors).toEqual([]);

@@ -1,7 +1,8 @@
 // server/process-names.ts
 // Maps a local socket (proto:port) to the owning process by polling lsof.
 // Uses -F field mode so command names with spaces ("Google Chrome Helper")
-// parse cleanly. Runs as root (sudo) → sees every process's sockets.
+// parse cleanly. Runs as root (sudo) → sees every process's sockets; the broker
+// passes a uid filter so other login users' sockets never leave it.
 // Rows linger PROCESS_RETAIN_MS after the socket closes so sub-2s flows still attribute.
 
 
@@ -25,6 +26,7 @@ let table = new Map<string, ProcEntry>();
 const staleRetain = new Map<string, { entry: ProcEntry; expiresAt: number }>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let onPollCb: ((entries: [string, ProcEntry][]) => void) | undefined;
+let keepUid: ((uid: number) => boolean) | undefined;
 let polling = false;
 let lastPollAt = 0;
 // Adaptive cadence: lookup misses (new unattributed flows) boost the poll rate
@@ -35,7 +37,7 @@ function runLsof(): Promise<string> {
   return new Promise((resolve) => {
     execFile(
       'lsof',
-      ['-i', '-nP', '+c0', '-FpcPn'],
+      ['-i', '-nP', '+c0', '-FpcuPn'],
       { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 10_000 }, // a hung lsof must not stall polling forever
       (error, stdout) => {
         if (!error) {
@@ -59,15 +61,17 @@ function poll(): void {
   void runLsof().then((out) => {
     pollInFlight = false;
     if (!out) return;
-    applyLsofOutput(out);
+    applyLsofOutput(out, keepUid);
   });
 }
 
-export function applyLsofOutput(out: string): void {
+// `keep` filters sockets by owner uid (the root broker hides other accounts').
+export function applyLsofOutput(out: string, keep?: (uid: number) => boolean): void {
   const next = new Map<string, ProcEntry>();
   let pid = 0;
   let command = '';
   let proto = '';
+  let uid = NaN;
   for (const line of out.split('\n')) {
     if (!line) continue;
     const tag = line[0];
@@ -76,6 +80,9 @@ export function applyLsofOutput(out: string): void {
       pid = Number(val) || 0;
       command = '';
       proto = '';
+      uid = NaN;
+    } else if (tag === 'u') {
+      uid = Number(val);
     } else if (tag === 'c') {
       command = val;
     } else if (tag === 'P') {
@@ -83,7 +90,7 @@ export function applyLsofOutput(out: string): void {
     } else if (tag === 'n') {
       const local = val.split('->')[0];
       const m = local.match(/:(\d+)$/);
-      if (m && (proto === 'TCP' || proto === 'UDP')) {
+      if (m && (proto === 'TCP' || proto === 'UDP') && (!keep || keep(uid))) {
         // IPv6 sockets also get a family-specific key, so a v4 and a v6 socket
         // on the same port number don't overwrite each other.
         const entry = { command, pid };
@@ -129,8 +136,12 @@ function scheduleNext(): void {
 
 // `onPoll` lets the privileged broker stream each lsof result to the unprivileged
 // parent (which can't run a root lsof itself after dropping privileges).
-export function startProcessPolling(onPoll?: (entries: [string, ProcEntry][]) => void): void {
+export function startProcessPolling(
+  onPoll?: (entries: [string, ProcEntry][]) => void,
+  keep?: (uid: number) => boolean,
+): void {
   onPollCb = onPoll;
+  keepUid = keep;
   polling = true;
   poll();
   scheduleNext();
