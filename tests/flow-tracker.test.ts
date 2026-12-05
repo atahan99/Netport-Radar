@@ -403,6 +403,39 @@ describe('flow lookup (indexed findFlow)', () => {
     expect(events.slice(before).filter((e) => e.event === 'updated')).toHaveLength(0);
     tracker.stop();
   });
+
+  it('a reconnect to the same host from a new port while the old flight is closed gets its own named flight', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 50000, dstIp: '93.184.216.34', host: 'example.com', length: 100 }));
+    await vi.advanceTimersByTimeAsync(300);
+    tracker.ingest(pkt({ srcPort: 50000, dstIp: '93.184.216.34', tcpFin: true, length: 0 }));
+    await vi.advanceTimersByTimeAsync(2600); // descent → closed, still in the map for CLOSED_TTL_MS
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(1);
+
+    tracker.ingest(pkt({ srcPort: 50001, dstIp: '93.184.216.34', host: 'example.com', length: 100 }));
+    tracker.ingest(pkt({ srcPort: 50001, dstIp: '93.184.216.34', length: 200 })); // no SNI, same tuple
+    await vi.advanceTimersByTimeAsync(1300);
+    const opens = events.filter((e): e is Extract<FlightEvent, { event: 'opened' }> => e.event === 'opened');
+    expect(opens).toHaveLength(2);
+    expect(opens[1].flight.hostname).toBe('example.com');
+    expect(tracker.snapshot().map((f) => [f.hostname, f.bytesTotal])).toEqual([['example.com', 300]]);
+    tracker.stop();
+  });
+
+  it('a late SNI never rekeys a live flow into a closed one', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 50000, host: 'x.com', length: 100 }));
+    await vi.advanceTimersByTimeAsync(300);
+    tracker.ingest(pkt({ srcPort: 50000, tcpFin: true, length: 0 }));
+    await vi.advanceTimersByTimeAsync(2600); // closed, still under the x.com host key
+    tracker.ingest(pkt({ srcPort: 50001, length: 200 })); // no SNI yet → tuple key
+    await vi.advanceTimersByTimeAsync(2100); // opened
+    tracker.ingest(pkt({ srcPort: 50001, host: 'x.com', length: 50 })); // rekey → host key is the closed flow
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(1);
+    expect(tracker.snapshot().map((f) => [f.hostname, f.bytesTotal])).toEqual([['x.com', 250]]);
+    tracker.stop();
+  });
 });
 
 describe('throughput ring (bytesPerSec)', () => {

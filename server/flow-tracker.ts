@@ -145,12 +145,15 @@ export class FlowTracker {
     host?: string,
   ): { key: string; flow: Flow | undefined } {
     // Literal 5-tuple wins — FIN/RST and data packets without SNI must stay on-session.
-    const literal = this.byTuple.get(`${localIp}:${localPort}>${remoteIp}:${remotePort}:${proto}`);
+    const tuple = `${localIp}:${localPort}>${remoteIp}:${remotePort}:${proto}`;
+    const literal = this.byTuple.get(tuple);
     if (literal) return { key: literal.storageKey, flow: literal };
 
     const key = this.flowKey(localIp, localPort, remoteIp, remotePort, proto, host);
     const direct = this.flows.get(key);
-    if (direct) return { key, flow: direct };
+    // A closed flow (kept CLOSED_TTL_MS) only swallows its own late packets; a
+    // new connection to the same host gets a fresh flow under that key.
+    if (direct && (!direct.closedAt || this.tupleKey(direct.flight) === tuple)) return { key, flow: direct };
 
     const h = canonicalHost(host, remoteIp);
     if (h) {
@@ -208,7 +211,7 @@ export class FlowTracker {
     if (newKey === key) return;
 
     const existing = this.flows.get(newKey);
-    if (existing && existing !== flow) {
+    if (existing && existing !== flow && !existing.closedAt) {
       this.absorbFlow(existing, flow, key);
       return;
     }
@@ -281,10 +284,10 @@ export class FlowTracker {
     const now = Date.now();
     if (!flow) {
       // Bounded: a port scan or spoofed flood must not grow memory without
-      // limit. Existing flows keep updating; new ones wait for room.
+      // limit, nor lock real traffic out — evict one flow to make room.
       if (this.flows.size >= MAX_FLOWS) {
+        this.evictOne();
         this.opts.onFlowLimit?.();
-        return;
       }
       flow = this.create(p, localIp, localPort, remoteIp, remotePort, now, key);
       this.flows.set(key, flow);
