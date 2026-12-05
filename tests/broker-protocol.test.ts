@@ -9,6 +9,8 @@ describe('validateBrokerInit (root broker input)', () => {
   });
   it('rejects unknown backends, odd interface names and missing fields', () => {
     expect(validateBrokerInit({ ...ok, backend: 'nmap' }, true)).toBe('invalid init');
+    expect(validateBrokerInit({ ...ok, backend: 'pcap' }, true)).toBe('invalid init'); // renamed to none
+    expect(validateBrokerInit({ ...ok, backend: 'none' }, true)).toBeNull();
     for (const iface of ['-w/etc/passwd', '', 'a'.repeat(65), 'en0; rm -rf /', 'en 0']) {
       expect(validateBrokerInit({ ...ok, iface }, true), iface).toBe('invalid init');
     }

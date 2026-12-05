@@ -122,7 +122,7 @@ export interface Flight {
 // ── WebSocket protocol (server → client only) ──────────────────────────────
 
 export interface BackendInfo {
-  capture: 'tshark' | 'tcpdump' | 'pcap';
+  capture: 'tshark' | 'tcpdump' | 'none';
   dpiMode: 'full' | 'port-based';
   iface: string;
   interfaces: string[];

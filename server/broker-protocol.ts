@@ -5,7 +5,7 @@
 import type { CaptureBackend } from './capture';
 
 export const IFACE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
-const BACKENDS: ReadonlySet<string> = new Set<CaptureBackend>(['tshark', 'tcpdump', 'pcap']);
+const BACKENDS: ReadonlySet<string> = new Set<CaptureBackend>(['tshark', 'tcpdump', 'none']);
 
 export interface BrokerInitMsg {
   backend?: unknown;

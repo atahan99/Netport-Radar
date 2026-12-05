@@ -1,7 +1,7 @@
 // server/capture.ts
-// netport-radar capture backend. Priority: tshark (full DPI) → tcpdump
-// (port-based) → node-pcap (Windows last resort, stub). DPI runs locally —
-// nothing leaves the machine.
+// netport-radar capture backend. Priority: tshark (full dissection) → tcpdump
+// (port-based) → none (the UI shows install instructions). Dissection runs
+// locally — nothing leaves the machine.
 
 import { spawn, execSync, execFileSync, type ChildProcess } from 'child_process';
 import { existsSync } from 'fs';
@@ -18,7 +18,7 @@ import { WS_PORT } from './config';
 // Our own WS feed must never be captured as traffic.
 const CAPTURE_FILTER = `not port ${WS_PORT}`;
 
-export type CaptureBackend = 'tshark' | 'tcpdump' | 'pcap';
+export type CaptureBackend = 'tshark' | 'tcpdump' | 'none';
 
 export interface RawPacket {
   srcIp: string;
@@ -100,7 +100,7 @@ export function detectBackend(): CaptureBackend {
   // Force a specific backend (testing the tcpdump path on a tshark machine,
   // and the parser fixtures).
   const override = process.env.NETPORT_BACKEND;
-  if (override === 'tshark' || override === 'tcpdump' || override === 'pcap') return override;
+  if (override === 'tshark' || override === 'tcpdump') return override;
   if (tsharkVersionText() !== null) return 'tshark';
   if (os.platform() !== 'win32') {
     try {
@@ -110,7 +110,7 @@ export function detectBackend(): CaptureBackend {
       /* no tcpdump */
     }
   }
-  return 'pcap';
+  return 'none';
 }
 
 // ── tshark — full DPI via the dissector stack ──────────────────────────────
@@ -382,8 +382,7 @@ export function startCapture(
 ): ChildProcess | null {
   if (backend === 'tshark') return startTshark(iface, localIps, onPacket, onError);
   if (backend === 'tcpdump') return startTcpdump(iface, localIps, onPacket, onError);
-  onError('node-pcap backend not implemented — install Wireshark (tshark) or use tcpdump');
-  return null;
+  return null; // 'none': the supervisor reports no_backend
 }
 
 // ── GeoIP + reverse DNS ────────────────────────────────────────────────────
@@ -550,8 +549,7 @@ export function startRawCapture(
     });
     watchStderr(proc, TCPDUMP_ERR, onError);
   } else {
-    onError('node-pcap backend not implemented — install Wireshark (tshark) or use tcpdump');
-    return null;
+    return null; // 'none': the supervisor reports no_backend
   }
   return proc;
 }
