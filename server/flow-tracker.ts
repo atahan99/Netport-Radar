@@ -86,7 +86,10 @@ const PROCESS_MISS_WINDOW_MS = 5000;
 const BPS_BUCKET_COUNT = 12;
 const BPS_WINDOW_S = (BPS_BUCKET_COUNT * TICK_MS) / 1000;
 
+const EVICTIONS_PER_TICK = 50;
+
 export class FlowTracker {
+  private evictionsThisTick = 0;
   private ptrInflight = 0;
   private flows = new Map<string, Flow>();
   // Secondary indexes so findFlow() is O(1) instead of scanning every flow per
@@ -272,8 +275,11 @@ export class FlowTracker {
       // Bounded: a port scan or spoofed flood must not grow memory without
       // limit, nor lock real traffic out — evict one flow to make room.
       if (this.flows.size >= MAX_FLOWS) {
-        this.evictOne();
         this.opts.onFlowLimit?.();
+        // evictOne is O(n): a flood gets a bounded budget per tick, then new flows wait.
+        if (this.evictionsThisTick >= EVICTIONS_PER_TICK) return;
+        this.evictionsThisTick++;
+        this.evictOne();
       }
       flow = this.create(p, localIp, localPort, remoteIp, remotePort, now, key);
       this.flows.set(key, flow);
@@ -518,6 +524,7 @@ export class FlowTracker {
   }
 
   private tick(): void {
+    this.evictionsThisTick = 0;
     const now = Date.now();
     for (const [key, flow] of this.flows) {
       const f = flow.flight;

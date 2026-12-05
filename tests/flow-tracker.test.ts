@@ -535,4 +535,15 @@ describe('resource bounds', () => {
     expect(tracker.snapshot().some((f) => f.dstIp === udp(7).dstIp)).toBe(false);
     tracker.stop();
   });
+
+  it('caps evictions per tick so a flood cannot force an O(n) scan per packet', async () => {
+    const { MAX_FLOWS } = await import('../server/config');
+    const { tracker } = setup();
+    for (let i = 0; i < MAX_FLOWS; i++) tracker.ingest(udp(i));
+    for (let i = 0; i < 200; i++) tracker.ingest(udp(MAX_FLOWS + i)); // same tick
+    const ips = new Set([...flowsOf(tracker).values()].map((f) => f.flight.dstIp));
+    expect(ips.has(udp(MAX_FLOWS + 49).dstIp)).toBe(true); // within budget
+    expect(ips.has(udp(MAX_FLOWS + 50).dstIp)).toBe(false); // over budget: waits
+    tracker.stop();
+  });
 });
