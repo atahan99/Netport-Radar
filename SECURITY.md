@@ -28,5 +28,8 @@ These are documented in the README under "Known limitations":
 - LAN mode (`NETPORT_BIND`) is plain HTTP/WebSocket, with the token in the URL.
 - tshark dissects untrusted traffic as your user, without a sandbox.
 - Under sudo, `dumpcap`/`tcpdump` are resolved from `PATH` and run as root.
-- Under sudo, process names of system daemons (not other login users) are
-  attributed and sent to feed clients.
+- Under sudo, the unprivileged server receives every packet on the interface,
+  whoever sent it. The broker drops other login users' rows from its `lsof`
+  table, but on macOS with Wireshark 5 each packet also carries its process
+  (`--process-info`), so other users' process names can still reach feed
+  clients. System daemons and your own processes are attributed either way.

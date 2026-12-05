@@ -5,7 +5,7 @@
 
 import net from 'net';
 import { timingSafeEqual } from 'crypto';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, rmSync, statSync } from 'fs';
 import { dirname, join } from 'path';
 
 // Called while still root: the dir stays root-owned 0700 under /tmp (sticky,
@@ -13,6 +13,10 @@ import { dirname, join } from 'path';
 // swap the socket for a symlink that root's connect() would follow. The parent
 // keeps its listening fd; accept() needs no path access.
 export function makeSockPath(): string {
+  // Without root ownership + the sticky bit (some containers), another user could
+  // rename our dir away and plant a symlink for root to follow.
+  const t = statSync('/tmp');
+  if (t.uid !== 0 || !(t.mode & 0o1000)) throw new Error('/tmp must be root-owned with the sticky bit for brokered capture');
   return join(mkdtempSync('/tmp/netport-'), 'pcap.sock');
 }
 

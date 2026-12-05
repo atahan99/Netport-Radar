@@ -50,7 +50,8 @@ export function Board() {
     inbound: visible.filter((f) => f.direction === 'inbound').slice(0, MAX_ROWS),
     log: visible.slice(0, MAX_ROWS),
   };
-  // Freeze the row order while the pointer is over the list or a row has focus,
+  // Freeze the row order while the pointer is over the list or a row has keyboard
+  // focus (a mouse click also focuses the row, and must not leave it frozen),
   // so a newer flight can't slide a different row under a click. Frozen rows
   // keep live data; new flights are held until the freeze ends.
   const [frozen, setFrozen] = useState<Record<BoardTab, Flight[]> | null>(null);
@@ -109,7 +110,9 @@ export function Board() {
           aria-label={activeLabel}
           onPointerEnter={() => setHold('hover', true)}
           onPointerLeave={() => setHold('hover', false)}
-          onFocus={() => setHold('focus', true)}
+          onFocus={(e) => {
+            if (e.target.matches(':focus-visible')) setHold('focus', true);
+          }}
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) setHold('focus', false);
           }}

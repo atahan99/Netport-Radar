@@ -291,6 +291,7 @@ export class FlowTracker {
         this.evictOne();
       }
       flow = this.create(p, localIp, localPort, remoteIp, remotePort, now, key);
+      this.flows.delete(key); // a replaced closed flow must not lend its old Map slot (eviction order)
       this.flows.set(key, flow);
       this.indexFlow(flow, key);
     }
@@ -433,7 +434,8 @@ export class FlowTracker {
       void resolveHostname(remoteIp).then((name) => {
         this.ptrInflight--;
         const flow = this.flows.get(flowKey);
-        if (!flow || flow.closedAt || flow.hostnameResolved || name === remoteIp) return;
+        // The key may now hold another flow (IPv6 /64 keys): check it's still this IP.
+        if (!flow || flow.closedAt || flow.hostnameResolved || flow.flight.dstIp !== remoteIp || name === remoteIp) return;
         flow.flight.hostname = name;
         flow.hostnameResolved = true;
         // Process livery (brand color) wins; only hash the hostname when the

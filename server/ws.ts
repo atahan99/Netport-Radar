@@ -188,6 +188,8 @@ export class WsHub {
     if (this.lastError) this.sendTo(ws, { type: 'error', ...this.lastError });
   }
 
+  // Accepted costs: every export ends in a full init (client re-seeds), and a
+  // client slower than one init per drain only ever gets inits; both bounded.
   // Backpressure: a client that stops reading must not grow our buffer without
   // limit. Skip its messages past 1 MB buffered; disconnect it past 8 MB. A
   // skipped message (e.g. a `closed` event) is never replayed, so a client that

@@ -81,4 +81,19 @@ describe('<Board> tabs', () => {
     fireEvent.pointerLeave(list);
     expect(titles()).toEqual(['new.example', 'old-renamed.example']);
   });
+
+  it('a mouse click (focus without focus-visible) does not keep the board frozen', () => {
+    useFlightsStore.setState({ flights: [makeFlight({ id: 'OLD', hostname: 'old.example', startedAt: 1000 })] });
+    render(<Board />);
+    const list = screen.getByRole('listbox');
+    fireEvent.pointerEnter(list);
+    fireEvent.focus(screen.getByRole('option'));
+    fireEvent.pointerLeave(list);
+    act(() =>
+      useFlightsStore.setState({
+        flights: [...useFlightsStore.getState().flights, makeFlight({ id: 'NEW', hostname: 'new.example', startedAt: 2000 })],
+      }),
+    );
+    expect(screen.getAllByRole('option').map((o) => o.getAttribute('title'))).toEqual(['new.example', 'old.example']);
+  });
 });

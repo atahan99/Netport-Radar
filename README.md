@@ -171,8 +171,6 @@ honored.
   unattributed, and UDP port reuse can mislabel a flow. Per-packet attribution
   on Linux and Windows hasn't been tested yet, so it stays off there.
 - IPv4 and IPv6 flows to the same server merge only once a hostname is known.
-- At most 4,000 flows are tracked at once. Under a scan or flood, new flows are
-  dropped (with a notice) until older ones close, so memory stays bounded.
 - On a shared machine, other local accounts can also connect to the loopback
   WebSocket and read the feed. The origin check stops websites, not local users.
 - Under sudo, `dumpcap`/`tcpdump` are resolved from your `PATH` and run as root.
@@ -181,9 +179,13 @@ honored.
 - With `NETPORT_BIND` set to a LAN address, the page and the feed are plain
   HTTP/WebSocket and the token travels in the URL. Use it on networks you trust,
   or put a TLS proxy in front.
-- Under sudo, the broker hides sockets owned by other login users from the
-  server, but system daemons and your own processes are attributed. Their
-  process names reach every client that can read the feed.
+- Under sudo, the broker hides other login users' sockets from its `lsof`
+  table. On macOS with Wireshark 5 the packets themselves carry process names,
+  so on a shared Mac other users' process names can still reach the feed.
+- At most 4,000 flows are tracked at once, so memory stays bounded. When the
+  table is full, a new flow evicts the most idle one (a limited number per tick,
+  with a notice). A sustained flood therefore replaces real flights with flood
+  flights instead of hiding new connections.
 - tshark parses untrusted traffic as your user, without a sandbox. A dissector
   bug can't reach root, but it does run with your account's rights.
 
