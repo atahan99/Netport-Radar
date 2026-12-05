@@ -203,6 +203,17 @@ describe('WsHub backpressure and readiness', () => {
     expect(ws.sent.map((m) => m.type)).toEqual(['log', 'init', 'batch']);
   });
 
+  it('terminates a client whose export never drains', () => {
+    vi.useFakeTimers();
+    const { hub } = makeHub(null);
+    const { sendTo } = internals(hub);
+    const ws = fakeWs(0);
+    sendTo(ws, { type: 'log', ndjson: 'x' });
+    vi.advanceTimersByTime(60_000);
+    expect(ws.terminate).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it('answers an export with an error when the client is too far behind or already exporting', () => {
     const { hub } = makeHub(null);
     const { sendTo } = internals(hub);

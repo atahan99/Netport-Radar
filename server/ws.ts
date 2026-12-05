@@ -85,6 +85,8 @@ export function verifyClient(
   return false;
 }
 
+const EXPORT_DEADLINE_MS = 60_000;
+
 export class WsHub {
   private wss: WebSocketServer;
   private queue: FlightEvent[] = [];
@@ -228,8 +230,13 @@ export class WsHub {
       return;
     }
     this.exporting.add(ws);
+    // A client that stops reading must not pin the frame forever.
+    const deadline = setTimeout(() => this.exporting.has(ws) && ws.terminate(), EXPORT_DEADLINE_MS);
     // Fires once the frame is written out, or with an error if the socket closes.
-    ws.send(data, () => this.exporting.delete(ws));
+    ws.send(data, () => {
+      clearTimeout(deadline);
+      this.exporting.delete(ws);
+    });
   }
 
   private broadcast(msg: ServerMessage): void {
