@@ -160,10 +160,13 @@ async function main(): Promise<void> {
   };
   let homeAirports: HomeAirport[] = [];
 
-  // The geo-lookup providers we contact at boot — their IPs must not become
-  // flights. Resolved once, best-effort.
+  // The geo-lookup providers we contact must not become flights — but only
+  // around the lookup: ipapi.co sits on shared Cloudflare anycast, so a
+  // permanent filter would hide unrelated sites all session.
   const selfProbeIps = new Set<string>();
-  void (async () => {
+  let probeSeq = 0;
+  const withProbeFilter = async <T,>(run: () => Promise<T>): Promise<T> => {
+    const seq = ++probeSeq;
     for (const host of HOME_PROBE_HOSTS) {
       try {
         for (const a of await lookup(host, { all: true })) selfProbeIps.add(a.address);
@@ -171,7 +174,13 @@ async function main(): Promise<void> {
         /* offline / no DNS — fine */
       }
     }
-  })();
+    try {
+      return await run();
+    } finally {
+      // 10s lets the connection's FIN/late packets drain; a newer lookup owns the set.
+      setTimeout(() => seq === probeSeq && selfProbeIps.clear(), 10_000).unref();
+    }
+  };
 
   // `tracker` is created below; init only runs once clients connect.
   const ws = new WsHub(WS_PORT, () => ({ homeAirports, backend: backendInfo, flights: tracker.snapshot() }), {
@@ -236,8 +245,8 @@ async function main(): Promise<void> {
       const now = Date.now();
       if (now - lastFlowLimitWarn < 30_000) return; // one notice per 30s, not per packet
       lastFlowLimitWarn = now;
-      console.warn(`[flows] table full (${MAX_FLOWS}); dropping new flows`);
-      ws.error('capture_error', `Flow table full (${MAX_FLOWS}) — new connections are not shown until some close.`);
+      console.warn(`[flows] table full (${MAX_FLOWS}); evicting idle flows`);
+      ws.error('capture_error', `Flow table full (${MAX_FLOWS}) — the most idle flights are being dropped to make room.`);
     },
   });
 
@@ -251,7 +260,7 @@ async function main(): Promise<void> {
   let homeSeq = 0;
   const refreshHome = () => {
     const seq = ++homeSeq;
-    void resolvePrimaryHome().then((home) => {
+    void withProbeFilter(resolvePrimaryHome).then((home) => {
       if (seq !== homeSeq) return;
       primaryHome = home;
       publishHomes();
