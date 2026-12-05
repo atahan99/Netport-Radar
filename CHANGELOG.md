@@ -19,6 +19,15 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 - TCP FIN/RST were never detected on the tshark backend, because tshark prints
   booleans as `True`/`False`. Flights now land when the connection closes
   instead of waiting for the idle timeout.
+- `ws` bumped past GHSA-37g9-w4hg-h9qr (memory exhaustion via ping flood).
+- DoT over TLS on port 853 was always labelled DoH.
+- Callsign generation lost precision after ~3.4M flows and kept every id in a
+  set that never shrank.
+- A hung `lsof` could stop process attribution for good; it now times out.
+- Phones and tablets: the top bar no longer hides controls off-screen or covers
+  the radar.
+- Accessibility: the radar honours reduced motion, focus rings are visible on
+  the sheet close button and boards, and the reconnect overlay takes focus.
 
 ### Changed
 - CI runs on Node 24.
