@@ -183,8 +183,9 @@ function spawnLineReader(
   onPacket: (p: RawPacket) => void,
   onError: (msg: string) => void,
   input?: Readable,
+  detached = false,
 ): ChildProcess {
-  const proc = spawn(cmd, args, { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+  const proc = spawn(cmd, args, { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached });
   if (input && proc.stdin) {
     proc.stdin.on('error', () => {}); // decoder exited first (EPIPE) — its exit is reported
     input.on('error', () => proc.kill());
@@ -569,15 +570,26 @@ export function startDecoder(
     readLines(input, parseTcpdumpLine, localIps, onPacket); // already text
     return { stop: () => input.destroy() };
   }
-  // -i - (not -r -): tshark refuses to read a socket as a file; as a live
-  // "interface" it accepts any pcap stream on stdin.
-  const args = ['-i', '-', ...tsharkOutputArgs(processInfoSupported())];
-  const proc = spawnLineReader(tsharkPath(), args, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input);
+  // -r on a real pipe, not -i -: with -i -, tshark hands the stream to its own
+  // dumpcap, which counts Wireshark 5's process-info blocks as packets, and tshark
+  // then stops at the first pause in the stream. -r refuses Node's stdin (a
+  // socketpair), so cat supplies a pipe. Paths go in as $0/$@, never into the script.
+  const args = ['-c', 'cat | exec "$0" "$@"', tsharkPath(), '-r', '/dev/stdin', ...tsharkOutputArgs(processInfoSupported())];
+  // Own process group, so stop() reaches cat and tshark, not just sh.
+  const proc = spawnLineReader('/bin/sh', args, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input, true);
+  const killGroup = () => {
+    try {
+      if (proc.pid) process.kill(-proc.pid);
+    } catch {
+      /* already gone */
+    }
+  };
   let stopped = false;
   // A dissector crash is what the privilege split contains; make it visible and
   // recoverable. Closing the stream makes the broker kill its dumpcap, and the
   // broker's capture supervisor restarts capture (or reports it dead).
   proc.on('exit', (code, signal) => {
+    killGroup(); // a lingering cat
     if (stopped) return;
     input.destroy();
     onError(`Packet decoder exited (${signal ?? `code ${code}`}); restarting capture`);
@@ -586,7 +598,7 @@ export function startDecoder(
     stop: () => {
       stopped = true;
       input.destroy();
-      proc.kill();
+      killGroup();
     },
   };
 }

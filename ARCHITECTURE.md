@@ -25,7 +25,7 @@ the pieces fit together.
 ```
  root                          your user                         browser
 ┌──────────────────────┐      ┌──────────────────────────┐      ┌───────────────────────────┐
-│ priv-broker.ts       │ pcap │ tshark -i -  (dissect)   │      │ live.ts / live-state.ts   │
+│ priv-broker.ts       │ pcap │ tshark -r    (dissect)   │      │ live.ts / live-state.ts   │
 │  dumpcap -w -        │─────►│   │ one line per packet  │      │  init snapshot + patches  │
 │  (or tcpdump -Z)     │ unix │   ▼                      │  WS  │  animates arcProgress     │
 │                      │ sock │ FlowTracker              │:8090 │   │                       │
@@ -90,9 +90,13 @@ it is still root:
 
 For each capture instance the broker starts `dumpcap -w -` (or `tcpdump -Z
 <user>`), connects to the socket, writes the nonce line and pipes the capture
-output after it. The parent checks the nonce and feeds the stream to `tshark -i -`
-running as the user. (`-i -` rather than `-r -`, because tshark refuses to read a
-socket as a file.) macOS libpcap can't read pcap from a pipe, so the tcpdump
+output after it. The parent checks the nonce and feeds the stream through
+`cat` into `tshark -r /dev/stdin`, running as the user. `-r` reads the pipe
+directly. With `-i -`, tshark hands the stream to its own dumpcap, which counts
+Wireshark 5's process-info blocks as packets, and tshark stops at the first pause
+in the stream. `cat` is there because `-r` refuses Node's stdin (a socketpair) and
+needs a real pipe. The decoder runs in its own process group, so stopping it also
+stops `cat`. macOS libpcap can't read pcap from a pipe, so the tcpdump
 backend uses `-Z` to drop privileges inside tcpdump instead, and its text output
 is parsed directly.
 

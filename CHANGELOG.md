@@ -41,6 +41,10 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
   stacking in page flow), and callsign chips covered the home/VPN labels.
 - Board rows no longer move under the pointer while you hover or use the keyboard.
 
+- Brokered (sudo) capture on Wireshark 5 died within seconds once process info
+  was on: `tshark -i -` stopped at the first pause in the stream. The decoder now
+  reads the pipe with `tshark -r /dev/stdin`.
+
 ### Security
 - The brokered capture socket now lives in a root-owned 0700 directory under a
   sticky `/tmp`, so the unprivileged server can't redirect root's connection.

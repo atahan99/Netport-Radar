@@ -49,7 +49,7 @@ user (`SUDO_UID`/`SUDO_GID`):
 | --- | --- | --- |
 | broker | root | opens the capture device, polls `lsof` |
 | `dumpcap` | root | writes raw pcap, parses nothing |
-| `tshark -i -` | you | all protocol dissection |
+| `tshark -r /dev/stdin` | you | all protocol dissection |
 | server | you | WebSocket and HTTP servers, flow tracker |
 
 With the tcpdump backend, `tcpdump -Z <you>` opens the device as root and drops
