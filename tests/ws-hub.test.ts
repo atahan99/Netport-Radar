@@ -138,6 +138,19 @@ describe('WsHub inbound validation', () => {
     ws.close();
   });
 
+  it('a notice reaches connected clients but is not replayed to late joiners', async () => {
+    const { hub, port } = makeHub(null);
+    const first = await connect(port);
+    hub.notice('capture_error', 'table full');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(first.msgs.map((m) => m.type)).toEqual(['init', 'error']);
+    const late = await connect(port);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(late.msgs.map((m) => m.type)).toEqual(['init']);
+    first.ws.close();
+    late.ws.close();
+  });
+
   it('stops replaying an error once cleared', async () => {
     const { hub, port } = makeHub(null);
     hub.error('capture_error', 'restarting');

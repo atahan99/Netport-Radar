@@ -246,11 +246,11 @@ async function main(): Promise<void> {
       if (now - lastFlowLimitWarn < 30_000) return; // one notice per 30s, not per packet
       lastFlowLimitWarn = now;
       console.warn(`[flows] table full (${MAX_FLOWS}); evicting idle flows`);
-      ws.error('capture_error', `Flow table full (${MAX_FLOWS}) — the most idle flights are being dropped to make room.`);
+      ws.notice('capture_error', `Flow table full (${MAX_FLOWS}) — the most idle flights are being dropped to make room.`);
     },
   });
 
-  // Packets flowing again means capture recovered from any earlier error.
+  // Packets flowing again means capture recovered from any earlier capture error.
   const ingest = (p: RawPacket) => {
     ws.clearError();
     tracker.ingest(p);

@@ -184,7 +184,8 @@ honored.
   so on a shared Mac other users' process names can still reach the feed.
 - At most 4,000 flows are tracked at once, so memory stays bounded. When the
   table is full, a new flow evicts the most idle one (a limited number per tick,
-  with a notice). A sustained flood therefore replaces real flights with flood
+  with a notice). Outbound flows get four times the budget of inbound ones: they
+  are usually this machine's own traffic, while a LAN host could spoof inbound. A sustained flood therefore replaces real flights with flood
   flights instead of hiding new connections.
 - tshark parses untrusted traffic as your user, without a sandbox. A dissector
   bug can't reach root, but it does run with your account's rights.

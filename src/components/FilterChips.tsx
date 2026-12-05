@@ -14,7 +14,7 @@ export default function FilterChips() {
         <button
           key={c.key}
           onClick={() => resetKey(c.key)}
-          className="flex items-center gap-1 rounded-full border border-amber-700/50 bg-amber-950/70 px-2 py-0.5 text-[10px] text-amber-200 backdrop-blur-sm transition-colors hover:bg-amber-900/70"
+          className="flex min-h-6 items-center gap-1 rounded-full border border-amber-700/50 bg-amber-950/70 px-2.5 py-0.5 text-[10px] text-amber-200 backdrop-blur-sm transition-colors hover:bg-amber-900/70"
           title={`Clear filter: ${c.label}`}
         >
           {c.label}

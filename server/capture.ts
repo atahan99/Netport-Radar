@@ -14,6 +14,7 @@ import { open as openMmdb, type Reader, type CityResponse, type AsnResponse } fr
 import { LRUCache } from 'lru-cache';
 import type { DetectedProtocol, HomeAirport } from '../src/types';
 import { WS_PORT } from './config';
+import { resolveDropTarget } from './privdrop';
 
 // Our own WS feed must never be captured as traffic.
 const CAPTURE_FILTER = `not port ${WS_PORT}`;
@@ -75,12 +76,23 @@ export function parseTsharkVersion(out: string): { major: number; minor: number 
   return m ? { major: Number(m[1]), minor: Number(m[2]) } : null;
 }
 
+// Under sudo the version probe runs as the invoking user: tshark is the dissector
+// the privilege split keeps away from root, even for --version.
+export function versionProbeIds(): { uid?: number; gid?: number } {
+  const t = resolveDropTarget();
+  return t ? { uid: t.uid, gid: t.gid } : {};
+}
+
 let versionCache: string | null | undefined;
 // Raw `--version` output, or null when tshark is missing. Probed once per process.
 export function tsharkVersionText(): string | null {
   if (versionCache !== undefined) return versionCache;
   try {
-    versionCache = execFileSync(tsharkPath(), ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    versionCache = execFileSync(tsharkPath(), ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      ...versionProbeIds(),
+    });
   } catch {
     versionCache = null;
   }
@@ -262,47 +274,47 @@ export function detectFromFrameProtos(
   frameProtos: string,
   dstPort: number,
 ): { detectedProtocol: DetectedProtocol; protocol: string } {
+  // Exact protocol names: frame.protocols is a colon list, and substrings misfire
+  // (srt would catch srtcp). RTMP's filter name is rtmpt; Wireshark 5 renamed isakmp to ike.
+  const p = new Set(frameProtos.split(':'));
+  const has = (...names: string[]) => names.some((n) => p.has(n));
   let detectedProtocol: DetectedProtocol = 'Unknown';
 
-  if (frameProtos.includes('wg') || frameProtos.includes('wireguard')) detectedProtocol = 'WireGuard';
-  else if (frameProtos.includes('openvpn')) detectedProtocol = 'OpenVPN';
-  else if (frameProtos.includes('isakmp')) detectedProtocol = 'IKEv2';
-  else if (frameProtos.includes('esp')) detectedProtocol = 'IPSec-ESP';
-  else if (frameProtos.includes('l2tp')) detectedProtocol = 'L2TP';
-  else if (frameProtos.includes('pptp')) detectedProtocol = 'PPTP';
-  else if (frameProtos.includes('gre')) detectedProtocol = 'GRE';
-  else if (frameProtos.includes('vxlan')) detectedProtocol = 'VXLAN';
-  else if (frameProtos.includes('geneve')) detectedProtocol = 'Geneve';
-  else if (frameProtos.includes('quic')) detectedProtocol = frameProtos.includes('dns') ? 'DoQ' : 'QUIC';
+  if (has('wg', 'wireguard')) detectedProtocol = 'WireGuard';
+  else if (has('openvpn')) detectedProtocol = 'OpenVPN';
+  else if (has('ike', 'isakmp')) detectedProtocol = 'IKEv2';
+  else if (has('esp')) detectedProtocol = 'IPSec-ESP';
+  else if (has('l2tp')) detectedProtocol = 'L2TP';
+  else if (has('pptp')) detectedProtocol = 'PPTP';
+  else if (has('gre')) detectedProtocol = 'GRE';
+  else if (has('vxlan')) detectedProtocol = 'VXLAN';
+  else if (has('geneve')) detectedProtocol = 'Geneve';
+  else if (has('quic')) detectedProtocol = has('dns') ? 'DoQ' : 'QUIC';
   // DoT before DoH: dns+tls on 853 would otherwise always match the DoH branch.
-  else if (frameProtos.includes('dns') && frameProtos.includes('tls') && dstPort === 853) detectedProtocol = 'DoT';
-  else if (
-    frameProtos.includes('dns') &&
-    (frameProtos.includes('tls') || frameProtos.includes('http2') || frameProtos.includes('http3'))
-  )
-    detectedProtocol = 'DoH';
-  else if (frameProtos.includes('mdns')) detectedProtocol = 'mDNS';
-  else if (frameProtos.includes('llmnr')) detectedProtocol = 'LLMNR';
-  else if (frameProtos.includes('dns')) detectedProtocol = 'DNS';
-  else if (frameProtos.includes('ssh')) detectedProtocol = 'SSH';
-  else if (frameProtos.includes('rtmp')) detectedProtocol = 'RTMP';
-  else if (frameProtos.includes('rtsp')) detectedProtocol = 'RTSP';
-  else if (frameProtos.includes('srt')) detectedProtocol = 'SRT';
-  else if (frameProtos.includes('rtp')) detectedProtocol = 'RTP';
-  else if (frameProtos.includes('stun') || frameProtos.includes('dtls')) detectedProtocol = 'WebRTC';
-  else if (frameProtos.includes('xmpp')) detectedProtocol = 'XMPP';
-  else if (frameProtos.includes('mqtt')) detectedProtocol = 'MQTT';
-  else if (frameProtos.includes('http2') || frameProtos.includes('http3')) detectedProtocol = 'HTTPS';
-  else if (frameProtos.includes('http')) detectedProtocol = 'HTTP';
-  else if (frameProtos.includes('tls')) detectedProtocol = 'HTTPS';
-  else if (frameProtos.includes('icmpv6')) detectedProtocol = 'ICMPv6';
-  else if (frameProtos.includes('icmp')) detectedProtocol = 'ICMP';
-  else if (frameProtos.includes('tcp')) detectedProtocol = 'TCP';
-  else if (frameProtos.includes('udp')) detectedProtocol = 'UDP';
+  else if (has('dns') && has('tls') && dstPort === 853) detectedProtocol = 'DoT';
+  else if (has('dns') && has('tls', 'http2', 'http3')) detectedProtocol = 'DoH';
+  else if (has('mdns')) detectedProtocol = 'mDNS';
+  else if (has('llmnr')) detectedProtocol = 'LLMNR';
+  else if (has('dns')) detectedProtocol = 'DNS';
+  else if (has('ssh')) detectedProtocol = 'SSH';
+  else if (has('rtmpt', 'rtmp')) detectedProtocol = 'RTMP';
+  else if (has('rtsp')) detectedProtocol = 'RTSP';
+  else if (has('srt')) detectedProtocol = 'SRT';
+  else if (has('rtp', 'srtp')) detectedProtocol = 'RTP';
+  else if (has('stun', 'dtls')) detectedProtocol = 'WebRTC';
+  else if (has('xmpp')) detectedProtocol = 'XMPP';
+  else if (has('mqtt')) detectedProtocol = 'MQTT';
+  else if (has('http2', 'http3')) detectedProtocol = 'HTTPS';
+  else if (has('http')) detectedProtocol = 'HTTP';
+  else if (has('tls')) detectedProtocol = 'HTTPS';
+  else if (has('icmpv6')) detectedProtocol = 'ICMPv6';
+  else if (has('icmp')) detectedProtocol = 'ICMP';
+  else if (has('tcp')) detectedProtocol = 'TCP';
+  else if (has('udp')) detectedProtocol = 'UDP';
 
   let protocol = 'TCP';
-  if (frameProtos.includes('udp')) protocol = 'UDP';
-  if (frameProtos.includes('icmp')) protocol = 'ICMP';
+  if (has('udp')) protocol = 'UDP';
+  if (has('icmp', 'icmpv6')) protocol = 'ICMP';
   return { detectedProtocol, protocol };
 }
 
