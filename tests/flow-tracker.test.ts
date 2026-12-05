@@ -499,16 +499,40 @@ describe('snapshot (init state for reconnecting clients)', () => {
 });
 
 describe('resource bounds', () => {
-  it('stops creating flows at MAX_FLOWS and reports it, while existing flows keep updating', async () => {
+  const udp = (i: number) =>
+    pkt({ srcPort: 1024 + (i % 60000), dstIp: `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`, protocol: 'UDP', detectedProtocol: 'UDP' });
+  const flowsOf = (t: FlowTracker) => (t as unknown as { flows: Map<string, { flight: { dstIp: string } }> }).flows;
+
+  it('at MAX_FLOWS a new flow evicts the oldest never-opened one and reports it', async () => {
     const { MAX_FLOWS } = await import('../server/config');
     const onFlowLimit = vi.fn();
-    const { tracker } = setup({ onFlowLimit });
-    for (let i = 0; i < MAX_FLOWS + 500; i++) {
-      tracker.ingest(pkt({ srcPort: 1024 + (i % 60000), dstIp: `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`, protocol: 'UDP', detectedProtocol: 'UDP' }));
-    }
-    const flows = (tracker as unknown as { flows: Map<string, unknown> }).flows;
+    const { events, tracker } = setup({ onFlowLimit });
+    for (let i = 0; i < MAX_FLOWS; i++) tracker.ingest(udp(i));
+    expect(onFlowLimit).not.toHaveBeenCalled();
+    tracker.ingest(pkt({ dstIp: '8.8.8.8', host: 'real.example' }));
+    const flows = flowsOf(tracker);
     expect(flows.size).toBe(MAX_FLOWS);
+    const ips = [...flows.values()].map((f) => f.flight.dstIp);
+    expect(ips).toContain('8.8.8.8');
+    expect(ips).not.toContain(udp(0).dstIp); // oldest taxi flow went
     expect(onFlowLimit).toHaveBeenCalled();
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(0); // never announced → no event
+    tracker.stop();
+  });
+
+  it('when every slot is an opened flow, evicts the most idle one and closes it on the client', async () => {
+    const { MAX_FLOWS } = await import('../server/config');
+    const { events, tracker } = setup();
+    for (let i = 0; i < MAX_FLOWS; i++) tracker.ingest(udp(i));
+    await vi.advanceTimersByTimeAsync(2100); // all open
+    for (let i = 0; i < MAX_FLOWS; i++) if (i !== 7) tracker.ingest(udp(i)); // #7 is the idlest
+    const victimId = events.find(
+      (e): e is Extract<FlightEvent, { event: 'opened' }> => e.event === 'opened' && e.flight.dstIp === udp(7).dstIp,
+    )!.flight.id;
+    tracker.ingest(pkt({ dstIp: '8.8.8.8', host: 'real.example' }));
+    expect(flowsOf(tracker).size).toBe(MAX_FLOWS);
+    expect(events.filter((e) => e.event === 'closed').map((e) => (e as { id: string }).id)).toEqual([victimId]);
+    expect(tracker.snapshot().some((f) => f.dstIp === udp(7).dstIp)).toBe(false);
     tracker.stop();
   });
 });

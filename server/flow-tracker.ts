@@ -318,6 +318,24 @@ export class FlowTracker {
     if (flow.opened && f.phase === 'hold') this.setPhase(flow, 'cruise');
   }
 
+  // Victim: the oldest flow the client can't see (closed or never opened —
+  // Map order is creation order), else the one idle longest. O(n), but only
+  // runs while the table is full.
+  private evictOne(): void {
+    let victim: Flow | undefined;
+    for (const flow of this.flows.values()) {
+      if (flow.closedAt || !flow.opened) {
+        victim = flow;
+        break;
+      }
+      if (!victim || flow.lastPacketAt < victim.lastPacketAt) victim = flow;
+    }
+    if (!victim) return;
+    if (victim.opened && !victim.closedAt) this.close(victim); // client drops it too
+    this.unindexFlow(victim);
+    this.flows.delete(victim.storageKey);
+  }
+
   private create(
     p: RawPacket,
     localIp: string,
@@ -414,7 +432,7 @@ export class FlowTracker {
       void resolveHostname(remoteIp).then((name) => {
         this.ptrInflight--;
         const flow = this.flows.get(flowKey);
-        if (!flow || flow.hostnameResolved || name === remoteIp) return;
+        if (!flow || flow.closedAt || flow.hostnameResolved || name === remoteIp) return;
         flow.flight.hostname = name;
         flow.hostnameResolved = true;
         // Process livery (brand color) wins; only hash the hostname when the
