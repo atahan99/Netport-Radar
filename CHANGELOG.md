@@ -28,8 +28,33 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
   the radar.
 - Accessibility: the radar honours reduced motion, focus rings are visible on
   the sheet close button and boards, and the reconnect overlay takes focus.
+- Reconnecting to the same host (e.g. repeated `curl`) showed a bare IP and
+  undercounted bytes; each connection now gets its own named flight.
+- A client that fell behind and missed updates kept stale flights forever; it
+  now gets a fresh snapshot once it catches up.
+- Exporting a long session disconnected the browser and produced no file.
+- The home-location lookup hid traffic to unrelated sites sharing ipapi.co's
+  Cloudflare IPs for the whole session; the filter now lasts ~10 s.
+- A full flow table hid new connections for up to 2 minutes; the most idle
+  flow is now evicted (with a per-tick budget).
+- 2D map: planes were drawn up to 140 px below their position (markers were
+  stacking in page flow), and callsign chips covered the home/VPN labels.
+- Board rows no longer move under the pointer while you hover or use the keyboard.
+
+- Brokered (sudo) capture on Wireshark 5 died within seconds once process info
+  was on: `tshark -i -` stopped at the first pause in the stream. The decoder now
+  reads the pipe with `tshark -r /dev/stdin`.
+
+### Security
+- The brokered capture socket now lives in a root-owned 0700 directory under a
+  sticky `/tmp`, so the unprivileged server can't redirect root's connection.
+  The broker validates the path and removes the directory itself.
+- The broker drops other login users' rows from its `lsof` table.
+- At most one log export is in flight, with a 60 s deadline.
 
 ### Changed
+- The stub capture backend `pcap` is now called `none`; the unreachable
+  "port in use" overlay was removed (the server prints that fix and exits).
 - CI runs on Node 24.
 - The WebSocket port is defined once and shared by server and client.
 

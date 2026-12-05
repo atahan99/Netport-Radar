@@ -41,7 +41,8 @@ export function iconSvg(f: Flight, size: number): string {
 
 export function makeMarkerEl(f: Flight): HTMLDivElement {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'position:relative;cursor:pointer;will-change:transform';
+  // No inline position: maplibre's .maplibregl-marker is absolute (also the chip's containing block).
+  wrap.style.cssText = 'cursor:pointer;will-change:transform';
   wrap.dataset.color = f.liveryColor;
   const plane = document.createElement('div');
   plane.dataset.role = 'plane';
@@ -210,7 +211,7 @@ export function makeDestPinEl(): HTMLDivElement {
 export function makeHomeEl(home: HomeAirport): HTMLDivElement {
   const color = home.isVpn ? '#a78bfa' : '#ffffff'; // violet-400: readable on dark basemaps
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'position:relative;width:0;height:0;pointer-events:none';
+  wrap.style.cssText = 'width:0;height:0;pointer-events:none';
   for (let i = 0; i < 3; i++) {
     const ring = document.createElement('div');
     ring.style.cssText = `position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;border:1.5px solid ${color};animation:ring-pulse 3s ease-out ${i}s infinite`;

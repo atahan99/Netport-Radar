@@ -49,7 +49,7 @@ user (`SUDO_UID`/`SUDO_GID`):
 | --- | --- | --- |
 | broker | root | opens the capture device, polls `lsof` |
 | `dumpcap` | root | writes raw pcap, parses nothing |
-| `tshark -i -` | you | all protocol dissection |
+| `tshark -r /dev/stdin` | you | all protocol dissection |
 | server | you | WebSocket and HTTP servers, flow tracker |
 
 With the tcpdump backend, `tcpdump -Z <you>` opens the device as root and drops
@@ -57,7 +57,8 @@ to your user before it parses anything.
 
 ![Data flow: the root broker captures raw packets and lsof data, streams pcap over a nonce-gated Unix socket to the unprivileged server, which dissects, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
 
-- The pcap stream goes over a Unix socket in a fresh `0700` directory, and each
+- The pcap stream goes over a Unix socket in a fresh root-owned `0700`
+  directory, so your processes can't redirect root's connection, and each
   connection must open with a per-boot nonce, so other local processes can't
   inject traffic.
 - Once the parent has dropped privileges, the broker treats its messages as
@@ -170,8 +171,6 @@ honored.
   unattributed, and UDP port reuse can mislabel a flow. Per-packet attribution
   on Linux and Windows hasn't been tested yet, so it stays off there.
 - IPv4 and IPv6 flows to the same server merge only once a hostname is known.
-- At most 4,000 flows are tracked at once. Under a scan or flood, new flows are
-  dropped (with a notice) until older ones close, so memory stays bounded.
 - On a shared machine, other local accounts can also connect to the loopback
   WebSocket and read the feed. The origin check stops websites, not local users.
 - Under sudo, `dumpcap`/`tcpdump` are resolved from your `PATH` and run as root.
@@ -180,6 +179,13 @@ honored.
 - With `NETPORT_BIND` set to a LAN address, the page and the feed are plain
   HTTP/WebSocket and the token travels in the URL. Use it on networks you trust,
   or put a TLS proxy in front.
+- Under sudo, the broker hides other login users' sockets from its `lsof`
+  table. On macOS with Wireshark 5 the packets themselves carry process names,
+  so on a shared Mac other users' process names can still reach the feed.
+- At most 4,000 flows are tracked at once, so memory stays bounded. When the
+  table is full, a new flow evicts the most idle one (a limited number per tick,
+  with a notice). A sustained flood therefore replaces real flights with flood
+  flights instead of hiding new connections.
 - tshark parses untrusted traffic as your user, without a sandbox. A dissector
   bug can't reach root, but it does run with your account's rights.
 

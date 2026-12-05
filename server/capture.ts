@@ -1,7 +1,7 @@
 // server/capture.ts
-// netport-radar capture backend. Priority: tshark (full DPI) → tcpdump
-// (port-based) → node-pcap (Windows last resort, stub). DPI runs locally —
-// nothing leaves the machine.
+// netport-radar capture backend. Priority: tshark (full dissection) → tcpdump
+// (port-based) → none (the UI shows install instructions). Dissection runs
+// locally — nothing leaves the machine.
 
 import { spawn, execSync, execFileSync, type ChildProcess } from 'child_process';
 import { existsSync } from 'fs';
@@ -18,7 +18,7 @@ import { WS_PORT } from './config';
 // Our own WS feed must never be captured as traffic.
 const CAPTURE_FILTER = `not port ${WS_PORT}`;
 
-export type CaptureBackend = 'tshark' | 'tcpdump' | 'pcap';
+export type CaptureBackend = 'tshark' | 'tcpdump' | 'none';
 
 export interface RawPacket {
   srcIp: string;
@@ -100,7 +100,7 @@ export function detectBackend(): CaptureBackend {
   // Force a specific backend (testing the tcpdump path on a tshark machine,
   // and the parser fixtures).
   const override = process.env.NETPORT_BACKEND;
-  if (override === 'tshark' || override === 'tcpdump' || override === 'pcap') return override;
+  if (override === 'tshark' || override === 'tcpdump') return override;
   if (tsharkVersionText() !== null) return 'tshark';
   if (os.platform() !== 'win32') {
     try {
@@ -110,7 +110,7 @@ export function detectBackend(): CaptureBackend {
       /* no tcpdump */
     }
   }
-  return 'pcap';
+  return 'none';
 }
 
 // ── tshark — full DPI via the dissector stack ──────────────────────────────
@@ -172,11 +172,10 @@ function watchStderr(proc: ChildProcess, errRe: RegExp, onError: (msg: string) =
   proc.on('error', (e) => onError(String(e)));
 }
 
-// Spawn a capture/decoder process whose stdout is one packet per line. When
+// Read a capture/decoder process whose stdout is one packet per line. When
 // `input` is given it is piped to stdin (pcap stream from the root broker).
-function spawnLineReader(
-  cmd: string,
-  args: string[],
+function readProcess(
+  proc: ChildProcess,
   parse: (line: string, localIps: Set<string>) => RawPacket | null,
   errRe: RegExp,
   localIps: Set<string>,
@@ -184,7 +183,6 @@ function spawnLineReader(
   onError: (msg: string) => void,
   input?: Readable,
 ): ChildProcess {
-  const proc = spawn(cmd, args, { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
   if (input && proc.stdin) {
     proc.stdin.on('error', () => {}); // decoder exited first (EPIPE) — its exit is reported
     input.on('error', () => proc.kill());
@@ -193,6 +191,19 @@ function spawnLineReader(
   readLines(proc.stdout!, parse, localIps, onPacket);
   watchStderr(proc, errRe, onError);
   return proc;
+}
+
+// Inline capture: spawn the capturer and read its lines.
+function spawnLineReader(
+  cmd: string,
+  args: string[],
+  parse: (line: string, localIps: Set<string>) => RawPacket | null,
+  errRe: RegExp,
+  localIps: Set<string>,
+  onPacket: (p: RawPacket) => void,
+  onError: (msg: string) => void,
+): ChildProcess {
+  return readProcess(spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }), parse, errRe, localIps, onPacket, onError);
 }
 
 // Inline mode: tshark captures and dissects in one process.
@@ -382,8 +393,7 @@ export function startCapture(
 ): ChildProcess | null {
   if (backend === 'tshark') return startTshark(iface, localIps, onPacket, onError);
   if (backend === 'tcpdump') return startTcpdump(iface, localIps, onPacket, onError);
-  onError('node-pcap backend not implemented — install Wireshark (tshark) or use tcpdump');
-  return null;
+  return null; // 'none': the supervisor reports no_backend
 }
 
 // ── GeoIP + reverse DNS ────────────────────────────────────────────────────
@@ -550,8 +560,7 @@ export function startRawCapture(
     });
     watchStderr(proc, TCPDUMP_ERR, onError);
   } else {
-    onError('node-pcap backend not implemented — install Wireshark (tshark) or use tcpdump');
-    return null;
+    return null; // 'none': the supervisor reports no_backend
   }
   return proc;
 }
@@ -571,15 +580,28 @@ export function startDecoder(
     readLines(input, parseTcpdumpLine, localIps, onPacket); // already text
     return { stop: () => input.destroy() };
   }
-  // -i - (not -r -): tshark refuses to read a socket as a file; as a live
-  // "interface" it accepts any pcap stream on stdin.
-  const args = ['-i', '-', ...tsharkOutputArgs(processInfoSupported())];
-  const proc = spawnLineReader(tsharkPath(), args, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input);
+  // -r on a real pipe, not -i -: with -i -, tshark hands the stream to its own
+  // dumpcap, which counts Wireshark 5's process-info blocks as packets, and tshark
+  // then stops at the first pause in the stream. -r refuses Node's stdin (a
+  // socketpair), so cat supplies a pipe. Paths go in as $0/$@, never into the script.
+  // Its own spawn: only constants reach this shell. Own process group, so
+  // stop() reaches cat and tshark, not just sh.
+  const args = ['-c', 'cat | exec "$0" "$@"', tsharkPath(), '-r', '/dev/stdin', ...tsharkOutputArgs(processInfoSupported())];
+  const sh = spawn('/bin/sh', args, { stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  const proc = readProcess(sh, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input);
+  const killGroup = () => {
+    try {
+      if (proc.pid) process.kill(-proc.pid);
+    } catch {
+      /* already gone */
+    }
+  };
   let stopped = false;
   // A dissector crash is what the privilege split contains; make it visible and
   // recoverable. Closing the stream makes the broker kill its dumpcap, and the
   // broker's capture supervisor restarts capture (or reports it dead).
   proc.on('exit', (code, signal) => {
+    killGroup(); // a lingering cat
     if (stopped) return;
     input.destroy();
     onError(`Packet decoder exited (${signal ?? `code ${code}`}); restarting capture`);
@@ -588,7 +610,7 @@ export function startDecoder(
     stop: () => {
       stopped = true;
       input.destroy();
-      proc.kill();
+      killGroup();
     },
   };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFlightsStore } from '@/store/flights';
 import { useFiltersStore, type BoardTab } from '@/store/filters';
 import { locateFlight } from '@/lib/locate';
@@ -50,8 +50,21 @@ export function Board() {
     inbound: visible.filter((f) => f.direction === 'inbound').slice(0, MAX_ROWS),
     log: visible.slice(0, MAX_ROWS),
   };
+  // Freeze the row order while the pointer is over the list or a row has keyboard
+  // focus (a mouse click also focuses the row, and must not leave it frozen),
+  // so a newer flight can't slide a different row under a click. Frozen rows
+  // keep live data; new flights are held until the freeze ends.
+  const [frozen, setFrozen] = useState<Record<BoardTab, Flight[]> | null>(null);
+  const hold = useRef({ hover: false, focus: false });
+  const setHold = (k: 'hover' | 'focus', on: boolean) => {
+    hold.current[k] = on;
+    if (on) setFrozen((cur) => cur ?? lists);
+    else if (!hold.current.hover && !hold.current.focus) setFrozen(null);
+  };
+  const byId = new Map(flights.map((f) => [f.id, f]));
   const isLog = tab === 'log';
-  const rows = lists[tab];
+  // A flight that left the store mid-freeze keeps its last snapshot in place.
+  const rows = frozen ? frozen[tab].map((s) => byId.get(s.id) ?? s) : lists[tab];
   const activeLabel = TABS.find((t) => t.id === tab)!.label;
   // Roving tabindex: one tab stop for the list (the selected row, else the first).
   const tabStop = rows.some((f) => f.id === selectedId) ? selectedId : rows[0]?.id;
@@ -95,6 +108,14 @@ export function Board() {
           className={cn('hud-scroll overflow-y-auto py-1', isLog ? 'max-h-[240px]' : 'max-h-[196px]')}
           role="listbox"
           aria-label={activeLabel}
+          onPointerEnter={() => setHold('hover', true)}
+          onPointerLeave={() => setHold('hover', false)}
+          onFocus={(e) => {
+            if (e.target.matches(':focus-visible')) setHold('focus', true);
+          }}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setHold('focus', false);
+          }}
         >
           {rows.length === 0 && (
             <div className="px-3 py-3 text-center font-mono text-[10px] text-zinc-500">

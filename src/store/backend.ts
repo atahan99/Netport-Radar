@@ -3,7 +3,8 @@ import type { BackendInfo } from '@/types';
 
 // Error codes that block all capture — the frontend shows a full-screen
 // StartupOverlay for these. Other codes are non-blocking (banner / toast).
-export const FATAL_CODES = new Set(['no_backend', 'port_in_use']);
+// A busy WS port can't be reported over that port; the server prints the fix and exits.
+export const FATAL_CODES = new Set(['no_backend']);
 
 // Live backend info (capture method / DPI mode / interface) for the metrics strip.
 interface BackendStore {

@@ -3,7 +3,7 @@
 // drops itself to the invoking user. The broker keeps the two root-only jobs:
 // opening the capture device and polling lsof. It never parses packets itself
 // (see startRawCapture). Each capture instance streams its output to the parent
-// over a private Unix socket (0700 dir), prefixed with a per-boot nonce so the
+// over a private Unix socket (root-owned 0700 dir), prefixed with a per-boot nonce so the
 // parent only decodes streams that came from this broker.
 //
 // Parent → broker: init / switch / boost / stop (IPC)
@@ -14,7 +14,8 @@ import net from 'net';
 import type { ChildProcess } from 'child_process';
 import { startRawCapture, type CaptureBackend } from './capture';
 import { superviseCapture } from './capture-supervisor';
-import { IFACE_RE, validateBrokerInit } from './broker-protocol';
+import { IFACE_RE, validateBrokerInit, keepSocketOwner } from './broker-protocol';
+import { removeSockDir } from './pcap-socket';
 import { startProcessPolling, noteLookupMiss, type ProcEntry } from './process-names';
 
 export type BrokerOut =
@@ -96,8 +97,13 @@ process.on('message', (m: BrokerIn) => {
     iface = m.iface;
     sockPath = m.sockPath;
     nonce = m.nonce;
+    process.once('exit', () => removeSockDir(sockPath)); // root-owned: the dropped parent can't
     startSupervisor();
-    startProcessPolling((entries) => send({ t: 'proc', entries }));
+    const sudoUid = Number(process.env.SUDO_UID);
+    startProcessPolling(
+      (entries) => send({ t: 'proc', entries }),
+      (uid) => keepSocketOwner(uid, sudoUid),
+    );
   } else if (m.t === 'switch') {
     if (!initialized || typeof m.iface !== 'string' || !IFACE_RE.test(m.iface)) return;
     iface = m.iface;

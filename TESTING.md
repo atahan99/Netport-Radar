@@ -50,7 +50,7 @@ curl -s --path-as-is -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/../.
 | Mode | Command | Expected process tree |
 | --- | --- | --- |
 | Inline | `npm run server` (with ChmodBPF/`setcap`) | One process as your user; `tshark` and `lsof` run as you |
-| Brokered | `npm run build && sudo npm run serve` | Server and `tshark -i -` as you; broker, `dumpcap` and `lsof` as root |
+| Brokered | `npm run build && sudo npm run serve` | Server and `tshark -r /dev/stdin` as you; broker, `dumpcap` and `lsof` as root |
 | Brokered, tcpdump | `sudo NETPORT_BACKEND=tcpdump npm run serve` | `tcpdump -i <if> -Z <you>` running as you after the drop |
 | No drop | `sudo NETPORT_NO_PRIVDROP=1 npm run serve` | One root process (explicit opt-out) |
 

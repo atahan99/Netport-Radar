@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { validateBrokerInit, IFACE_RE } from '../server/broker-protocol';
+import { validateBrokerInit, IFACE_RE, keepSocketOwner } from '../server/broker-protocol';
 
-const ok = { backend: 'tshark', iface: 'en0', sockPath: '/tmp/x/pcap.sock', nonce: 'abc' };
+const ok = { backend: 'tshark', iface: 'en0', sockPath: '/tmp/netport-Ab12cZ/pcap.sock', nonce: 'abc' };
 
 describe('validateBrokerInit (root broker input)', () => {
   it('accepts a well-formed init', () => {
@@ -9,6 +9,8 @@ describe('validateBrokerInit (root broker input)', () => {
   });
   it('rejects unknown backends, odd interface names and missing fields', () => {
     expect(validateBrokerInit({ ...ok, backend: 'nmap' }, true)).toBe('invalid init');
+    expect(validateBrokerInit({ ...ok, backend: 'pcap' }, true)).toBe('invalid init'); // renamed to none
+    expect(validateBrokerInit({ ...ok, backend: 'none' }, true)).toBeNull();
     for (const iface of ['-w/etc/passwd', '', 'a'.repeat(65), 'en0; rm -rf /', 'en 0']) {
       expect(validateBrokerInit({ ...ok, iface }, true), iface).toBe('invalid init');
     }
@@ -21,5 +23,23 @@ describe('validateBrokerInit (root broker input)', () => {
   });
   it('accepts real interface names', () => {
     for (const n of ['en0', 'utun4', 'eth0.100', 'br-abc123', 'wg0', 'wlp2s0']) expect(IFACE_RE.test(n), n).toBe(true);
+  });
+  it('only accepts a socket path the parent could have made with makeSockPath (root removes its dir)', () => {
+    for (const sockPath of ['/', '/etc/pcap.sock', '/tmp/netport-Ab12cZ/../../etc/x', '/tmp/netport-Ab12cZ/pcap.sock/x', 'tmp/netport-Ab12cZ/pcap.sock']) {
+      expect(validateBrokerInit({ ...ok, sockPath }, true), sockPath).toBe('invalid init');
+    }
+  });
+});
+
+describe('keepSocketOwner (which lsof rows the root broker forwards)', () => {
+  it('keeps the invoking user and system accounts, drops other login users', () => {
+    expect(keepSocketOwner(501, 501, 'darwin')).toBe(true);
+    expect(keepSocketOwner(0, 501, 'darwin')).toBe(true); // root daemons
+    expect(keepSocketOwner(65, 501, 'darwin')).toBe(true); // _mdnsresponder
+    expect(keepSocketOwner(502, 501, 'darwin')).toBe(false);
+    expect(keepSocketOwner(4294967294, 501, 'darwin')).toBe(false); // nobody
+    expect(keepSocketOwner(998, 1000, 'linux')).toBe(true);
+    expect(keepSocketOwner(1001, 1000, 'linux')).toBe(false);
+    expect(keepSocketOwner(1001, NaN, 'linux')).toBe(false); // no SUDO_UID: system accounts only
   });
 });

@@ -2,7 +2,7 @@ import { useBackendStore } from '@/store/backend';
 
 // Non-blocking banner for capture-layer problems while the WS is up (online):
 // capture_permission (needs sudo) and capture_dead (the supervisor gave up).
-// Fatal problems (no_backend/port_in_use) use the blocking StartupOverlay;
+// Fatal problems (no_backend) use the blocking StartupOverlay;
 // connection loss uses ReconnectingOverlay.
 const BANNER_CODES = new Set(['capture_permission', 'capture_dead']);
 

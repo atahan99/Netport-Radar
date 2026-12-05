@@ -6,7 +6,7 @@ import { execSync, fork } from 'child_process';
 import * as os from 'os';
 import net from 'net';
 import { lookup } from 'dns/promises';
-import { writeFileSync, mkdirSync, mkdtempSync, chownSync, rmSync, existsSync, statSync } from 'fs';
+import { writeFileSync, mkdirSync, existsSync, statSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { join } from 'path';
 import type { BackendInfo, HomeAirport } from '../src/types';
@@ -32,7 +32,7 @@ import { serveDist } from './static';
 import { resolvePrimaryHome, HOME_PROBE_HOSTS } from './home';
 import { resolveDropTarget, dropPrivileges, assertPrivilegesDropped, type DropTarget } from './privdrop';
 import { superviseCapture } from './capture-supervisor';
-import { startPcapReceiver } from './pcap-socket';
+import { startPcapReceiver, makeSockPath, removeSockDir } from './pcap-socket';
 import { logEvent, exportNdjson, resetLog } from './logger';
 import {
   startProcessPolling,
@@ -160,10 +160,13 @@ async function main(): Promise<void> {
   };
   let homeAirports: HomeAirport[] = [];
 
-  // The geo-lookup providers we contact at boot — their IPs must not become
-  // flights. Resolved once, best-effort.
+  // The geo-lookup providers we contact must not become flights — but only
+  // around the lookup: ipapi.co sits on shared Cloudflare anycast, so a
+  // permanent filter would hide unrelated sites all session.
   const selfProbeIps = new Set<string>();
-  void (async () => {
+  let probeSeq = 0;
+  const withProbeFilter = async <T,>(run: () => Promise<T>): Promise<T> => {
+    const seq = ++probeSeq;
     for (const host of HOME_PROBE_HOSTS) {
       try {
         for (const a of await lookup(host, { all: true })) selfProbeIps.add(a.address);
@@ -171,7 +174,13 @@ async function main(): Promise<void> {
         /* offline / no DNS — fine */
       }
     }
-  })();
+    try {
+      return await run();
+    } finally {
+      // 10s lets the connection's FIN/late packets drain; a newer lookup owns the set.
+      setTimeout(() => seq === probeSeq && selfProbeIps.clear(), 10_000).unref();
+    }
+  };
 
   // `tracker` is created below; init only runs once clients connect.
   const ws = new WsHub(WS_PORT, () => ({ homeAirports, backend: backendInfo, flights: tracker.snapshot() }), {
@@ -236,8 +245,8 @@ async function main(): Promise<void> {
       const now = Date.now();
       if (now - lastFlowLimitWarn < 30_000) return; // one notice per 30s, not per packet
       lastFlowLimitWarn = now;
-      console.warn(`[flows] table full (${MAX_FLOWS}); dropping new flows`);
-      ws.error('capture_error', `Flow table full (${MAX_FLOWS}) — new connections are not shown until some close.`);
+      console.warn(`[flows] table full (${MAX_FLOWS}); evicting idle flows`);
+      ws.error('capture_error', `Flow table full (${MAX_FLOWS}) — the most idle flights are being dropped to make room.`);
     },
   });
 
@@ -251,7 +260,7 @@ async function main(): Promise<void> {
   let homeSeq = 0;
   const refreshHome = () => {
     const seq = ++homeSeq;
-    void resolvePrimaryHome().then((home) => {
+    void withProbeFilter(resolvePrimaryHome).then((home) => {
       if (seq !== homeSeq) return;
       primaryHome = home;
       publishHomes();
@@ -311,12 +320,11 @@ async function main(): Promise<void> {
   // Brokered path: fork the root broker, wire its IPC into the tracker/WS, then
   // drop this process to the invoking user. The broker owns tshark + lsof.
   async function startBrokeredCapture(target: DropTarget): Promise<CaptureControl> {
-    // Still root here. The pcap socket lives in a fresh 0700 dir handed to the
-    // invoking user, so after the drop only we (and root) can reach it.
-    const sockDir = mkdtempSync(join(os.tmpdir(), 'netport-'));
-    chownSync(sockDir, target.uid, target.gid);
-    const sockPath = join(sockDir, 'pcap.sock');
-    process.once('exit', () => rmSync(sockDir, { recursive: true, force: true })); // crash paths too
+    // Still root here. The pcap socket lives in a fresh root-owned 0700 dir and
+    // we listen before the drop: the listening fd keeps accepting afterwards,
+    // and no user process can touch the path root's broker connects to.
+    const sockPath = makeSockPath();
+    process.once('exit', () => removeSockDir(sockPath)); // pre-drop failures; the broker removes it otherwise
     const nonce = randomBytes(16).toString('hex');
     let decoder: Decoder | null = null;
     const pcapServer = await startPcapReceiver(sockPath, nonce, (sock) => {
@@ -372,7 +380,6 @@ async function main(): Promise<void> {
         broker.kill();
         decoder?.stop();
         pcapServer.close();
-        rmSync(sockDir, { recursive: true, force: true });
       },
     };
   }
