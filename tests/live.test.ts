@@ -16,6 +16,19 @@ describe('LiveState', () => {
     expect(s.byId.has('OLD-1')).toBe(false);
   });
 
+  it('pruneLanded drops expired landed flights and keeps only the newest past the cap', () => {
+    const s = new LiveState();
+    s.apply({ event: 'opened', flight: makeFlight({ id: 'LIVE' }) }, 0);
+    ['OLD', 'L1', 'L2', 'L3'].forEach((id, i) =>
+      s.apply({ event: 'opened', flight: makeFlight({ id, phase: 'landed' }) }, i === 0 ? 0 : 100 + i),
+    );
+    const gone = s.pruneLanded(200, 150, 2);
+    expect(gone.map((f) => f.id).sort()).toEqual(['L1', 'OLD']);
+    expect(s.flights.map((f) => f.id)).toEqual(['LIVE', 'L2', 'L3']);
+    expect(s.byId.has('L1')).toBe(false);
+    expect(s.pruneLanded(200, 150, 2)).toEqual([]);
+  });
+
   it('a repeated opened updates the flight instead of duplicating it', () => {
     const s = new LiveState();
     s.apply({ event: 'opened', flight: makeFlight({ id: 'A', bytesTotal: 1 }) }, 0);

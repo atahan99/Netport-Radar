@@ -11,7 +11,7 @@ import { useBackendStore, FATAL_CODES } from '@/store/backend';
 import { useToastStore } from '@/store/toasts';
 import { useDiagnosticsStore } from '@/store/diagnostics';
 import { arcProgressLive, STORE_PUSH_MS } from '@/lib/anim';
-import { CRUISE_MS, CRUISE_TARGET, DESCENT_MS, LANDED_TTL_MS } from '@/config';
+import { CRUISE_MS, CRUISE_TARGET, DESCENT_MS, LANDED_TTL_MS, MAX_LANDED } from '@/config';
 import { downloadFile } from '@/lib/utils';
 import { LiveState, parseServerMessage, type LiveFlight } from '@/lib/live-state';
 
@@ -84,16 +84,9 @@ export function useLiveFlights(enabled: boolean): void {
         }
         if (now - lastPrune > 2000) {
           lastPrune = now;
-          const gone: LiveFlight[] = [];
-          for (let i = flights.length - 1; i >= 0; i--) {
-            const lf = flights[i];
-            if (lf.phase === 'landed' && now - lf.phaseStartedAt > LANDED_TTL_MS) {
-              const removed = state.remove(i);
-              arcProgressLive.delete(removed.id);
-              gone.push(removed);
-              pushPending = true; // membership change
-            }
-          }
+          const gone = state.pruneLanded(now, LANDED_TTL_MS, MAX_LANDED);
+          for (const f of gone) arcProgressLive.delete(f.id);
+          if (gone.length) pushPending = true; // membership change
           useFlightsStore.getState().retire(gone);
         }
         if (pushPending || now - lastPush >= STORE_PUSH_MS) {

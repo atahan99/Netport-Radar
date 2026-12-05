@@ -214,12 +214,12 @@ export default function MetricsStrip() {
       <div className="flex shrink-0 items-center gap-1.5 max-[640px]:hidden">
         <span className="text-emerald-400">↓</span>
         <canvas ref={inCanvas} width={40} height={16} className="block h-4 w-10 shrink-0 opacity-90" />
-        <span className="w-[58px] shrink-0 text-zinc-400">{fmtRate(rates.down)}</span>
+        <span className="w-[12ch] shrink-0 whitespace-nowrap text-zinc-400">{fmtRate(rates.down)}</span>
       </div>
       <div className="flex shrink-0 items-center gap-1.5 max-[640px]:hidden">
         <span className="text-blue-400">↑</span>
         <canvas ref={outCanvas} width={40} height={16} className="block h-4 w-10 shrink-0 opacity-90" />
-        <span className="w-[58px] shrink-0 text-zinc-400">{fmtRate(rates.up)}</span>
+        <span className="w-[12ch] shrink-0 whitespace-nowrap text-zinc-400">{fmtRate(rates.up)}</span>
       </div>
 
       <div className="shrink-0 whitespace-nowrap text-zinc-200">
