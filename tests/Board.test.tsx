@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import { Board } from '../src/components/Board';
 import { useFlightsStore } from '../src/store/flights';
 import { useFiltersStore } from '../src/store/filters';
@@ -57,5 +57,28 @@ describe('<Board> tabs', () => {
     render(<Board />);
     fireEvent.keyDown(screen.getByRole('tab', { name: /departures/i }), { key: 'ArrowRight' });
     expect(useFiltersStore.getState().boardTab).toBe('inbound');
+  });
+
+  it('freezes row order while hovered, keeping row data live', () => {
+    const old = makeFlight({ id: 'OLD', hostname: 'old.example', startedAt: 1000 });
+    useFlightsStore.setState({ flights: [old] });
+    render(<Board />);
+    const list = screen.getByRole('listbox');
+    const titles = () => screen.getAllByRole('option').map((o) => o.getAttribute('title'));
+
+    fireEvent.pointerEnter(list);
+    act(() =>
+      useFlightsStore.setState({
+        flights: [
+          { ...old, hostname: 'old-renamed.example' },
+          makeFlight({ id: 'NEW', hostname: 'new.example', startedAt: 2000 }),
+        ],
+      }),
+    );
+    // Newer flight is held back; the existing row updates in place.
+    expect(titles()).toEqual(['old-renamed.example']);
+
+    fireEvent.pointerLeave(list);
+    expect(titles()).toEqual(['new.example', 'old-renamed.example']);
   });
 });
