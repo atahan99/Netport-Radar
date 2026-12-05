@@ -172,20 +172,17 @@ function watchStderr(proc: ChildProcess, errRe: RegExp, onError: (msg: string) =
   proc.on('error', (e) => onError(String(e)));
 }
 
-// Spawn a capture/decoder process whose stdout is one packet per line. When
+// Read a capture/decoder process whose stdout is one packet per line. When
 // `input` is given it is piped to stdin (pcap stream from the root broker).
-function spawnLineReader(
-  cmd: string,
-  args: string[],
+function readProcess(
+  proc: ChildProcess,
   parse: (line: string, localIps: Set<string>) => RawPacket | null,
   errRe: RegExp,
   localIps: Set<string>,
   onPacket: (p: RawPacket) => void,
   onError: (msg: string) => void,
   input?: Readable,
-  detached = false,
 ): ChildProcess {
-  const proc = spawn(cmd, args, { stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], detached });
   if (input && proc.stdin) {
     proc.stdin.on('error', () => {}); // decoder exited first (EPIPE) — its exit is reported
     input.on('error', () => proc.kill());
@@ -194,6 +191,19 @@ function spawnLineReader(
   readLines(proc.stdout!, parse, localIps, onPacket);
   watchStderr(proc, errRe, onError);
   return proc;
+}
+
+// Inline capture: spawn the capturer and read its lines.
+function spawnLineReader(
+  cmd: string,
+  args: string[],
+  parse: (line: string, localIps: Set<string>) => RawPacket | null,
+  errRe: RegExp,
+  localIps: Set<string>,
+  onPacket: (p: RawPacket) => void,
+  onError: (msg: string) => void,
+): ChildProcess {
+  return readProcess(spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }), parse, errRe, localIps, onPacket, onError);
 }
 
 // Inline mode: tshark captures and dissects in one process.
@@ -574,9 +584,11 @@ export function startDecoder(
   // dumpcap, which counts Wireshark 5's process-info blocks as packets, and tshark
   // then stops at the first pause in the stream. -r refuses Node's stdin (a
   // socketpair), so cat supplies a pipe. Paths go in as $0/$@, never into the script.
+  // Its own spawn: only constants reach this shell. Own process group, so
+  // stop() reaches cat and tshark, not just sh.
   const args = ['-c', 'cat | exec "$0" "$@"', tsharkPath(), '-r', '/dev/stdin', ...tsharkOutputArgs(processInfoSupported())];
-  // Own process group, so stop() reaches cat and tshark, not just sh.
-  const proc = spawnLineReader('/bin/sh', args, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input, true);
+  const sh = spawn('/bin/sh', args, { stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  const proc = readProcess(sh, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input);
   const killGroup = () => {
     try {
       if (proc.pid) process.kill(-proc.pid);
