@@ -79,7 +79,7 @@ export function Board() {
                 document.getElementById(`board-tab-${next.id}`)?.focus();
               }}
               className={cn(
-                '-mb-px flex items-center gap-1.5 border-b-2 px-2 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider outline-none focus-visible:ring-1 focus-visible:ring-zinc-600',
+                '-mb-px flex items-center gap-1.5 border-b-2 px-2 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider outline-none focus-visible:ring-1 focus-visible:ring-ring',
                 selected ? 'text-zinc-100' : 'border-transparent text-zinc-500 hover:text-zinc-300',
               )}
               style={selected ? { borderColor: 'var(--theme-accent, #4285f4)' } : undefined}
@@ -127,7 +127,7 @@ export function Board() {
                   }
                 }}
                 className={cn(
-                  'flex w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] outline-none hover:bg-zinc-900/70 focus-visible:bg-zinc-900 focus-visible:ring-1 focus-visible:ring-zinc-600',
+                  'flex w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] outline-none hover:bg-zinc-900/70 focus-visible:bg-zinc-900 focus-visible:ring-1 focus-visible:ring-ring',
                   selectedId === f.id && 'bg-zinc-900',
                   landed && !isLog && 'text-zinc-500 line-through opacity-70',
                   isLog && 'border-l-2 text-[10px] leading-snug',

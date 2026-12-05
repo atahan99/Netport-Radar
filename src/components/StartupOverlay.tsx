@@ -54,7 +54,7 @@ export default function StartupOverlay() {
           {fix.link.label} ↗
         </a>
       )}
-      <div className="font-mono text-[10px] text-zinc-600">{error.message}</div>
+      <div className="font-mono text-[10px] text-zinc-400">{error.message}</div>
     </div>
   );
 }
