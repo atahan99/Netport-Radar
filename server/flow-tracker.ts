@@ -216,20 +216,6 @@ export class FlowTracker {
       return;
     }
 
-    for (const [, other] of this.flows) {
-      if (other === flow || other.closedAt) continue;
-      const oh = canonicalHost(other.flight.sni || other.flight.hostname, other.flight.dstIp);
-      if (
-        oh === h &&
-        other.flight.srcIp === f.srcIp &&
-        other.flight.dstPort === f.dstPort &&
-        other.flight.protocol === f.protocol
-      ) {
-        this.absorbFlow(other, flow, key);
-        return;
-      }
-    }
-
     this.flows.delete(key);
     if (this.byHost.get(key) === flow) this.byHost.delete(key);
     this.flows.set(newKey, flow);
