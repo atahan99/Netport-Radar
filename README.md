@@ -57,7 +57,8 @@ to your user before it parses anything.
 
 ![Data flow: the root broker captures raw packets and lsof data, streams pcap over a nonce-gated Unix socket to the unprivileged server, which dissects, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
 
-- The pcap stream goes over a Unix socket in a fresh `0700` directory, and each
+- The pcap stream goes over a Unix socket in a fresh root-owned `0700`
+  directory, so your processes can't redirect root's connection, and each
   connection must open with a per-boot nonce, so other local processes can't
   inject traffic.
 - Once the parent has dropped privileges, the broker treats its messages as
@@ -180,6 +181,9 @@ honored.
 - With `NETPORT_BIND` set to a LAN address, the page and the feed are plain
   HTTP/WebSocket and the token travels in the URL. Use it on networks you trust,
   or put a TLS proxy in front.
+- Under sudo, the broker hides sockets owned by other login users from the
+  server, but system daemons and your own processes are attributed. Their
+  process names reach every client that can read the feed.
 - tshark parses untrusted traffic as your user, without a sandbox. A dissector
   bug can't reach root, but it does run with your account's rights.
 

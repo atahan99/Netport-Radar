@@ -5,6 +5,26 @@
 
 import net from 'net';
 import { timingSafeEqual } from 'crypto';
+import { mkdtempSync, rmSync } from 'fs';
+import { dirname, join } from 'path';
+
+// Called while still root: the dir stays root-owned 0700 under /tmp (sticky,
+// root-owned; TMPDIR may be user-owned), so after the drop no user process can
+// swap the socket for a symlink that root's connect() would follow. The parent
+// keeps its listening fd; accept() needs no path access.
+export function makeSockPath(): string {
+  return join(mkdtempSync('/tmp/netport-'), 'pcap.sock');
+}
+
+// The broker (root) removes the dir on exit; the dropped parent can't, so this
+// never throws.
+export function removeSockDir(sockPath: string): void {
+  try {
+    rmSync(dirname(sockPath), { recursive: true, force: true });
+  } catch {
+    /* not ours to remove any more */
+  }
+}
 
 const MAX_PREAMBLE = 128;
 
