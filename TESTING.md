@@ -72,6 +72,12 @@ short flows such as a burst of `curl` requests still resolve, then they expire.
 UDP ephemeral port reuse and unprivileged `lsof` (your own sockets only) are
 known limits.
 
+On macOS with Wireshark 5, the startup log shows `process-info=on`. Run
+`curl -s https://example.com >/dev/null` a few times: each short flight should
+show `curl`, which the `lsof` poll alone often misses. `tests/tshark-real.test.ts`
+runs the installed tshark with the production field list (it's skipped when
+tshark isn't installed; CI installs it).
+
 ### Self-noise
 
 The geolocation hosts (`ipapi.co`, `api.ipify.org`) are resolved at

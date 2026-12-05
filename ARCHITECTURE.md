@@ -3,7 +3,7 @@
 Netport-Radar is a read-only local network monitor: every connection is drawn as
 a flight on a great-circle arc. The capture path never injects, blocks or
 modifies traffic. The security model and threat model are in the
-[README](README.md#security-and-infrastructure-design); this document covers how
+[README](README.md#security-design); this document covers how
 the pieces fit together.
 
 ![Data flow: the root broker captures raw packets and lsof data, streams pcap over a nonce-gated Unix socket to the unprivileged server, which dissects, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
@@ -103,8 +103,8 @@ which opens a new socket connection, and the parent swaps decoders.
 ## Frontend (`src/`)
 
 **Stores (Zustand).** `flights` (list, selection, homes), `filters` (protocol
-families, LAN/IPv6, DNS density, direction, search, country isolation, view and
-theme, persisted to sessionStorage), `backend`, `connection`, `toasts` and
+families, LAN/IPv6, DNS density, direction, search, country isolation, grouped
+view (`aggregate`), view and theme, persisted to sessionStorage), `backend`, `connection`, `toasts` and
 `diagnostics`.
 
 **Live client.** `lib/live-state.ts` holds the flight list and applies server
@@ -133,7 +133,7 @@ the queue, and the memo compares them by value.
   and projection-based click selection. On unmount it releases the WebGL
   context.
 
-**Theming** (`lib/themes.ts`, seven themes). The 2D map recolors the CARTO
+**Theming** (`lib/themes.ts`, eight themes). The 2D map recolors the CARTO
 dark-matter style per layer type, or switches to Positron or Esri imagery. The
 globe uses the same palette: a fragment shader in `lib/globe-material.ts` maps the
 earth texture's luminance bands to the theme's land and water colors.
@@ -147,7 +147,15 @@ through flights; `prefers-reduced-motion` turns off orbits and flares.
 
 ## Process attribution
 
-`process-names.ts` polls `lsof` keyed on `proto:localPort`. The interval is 2 s
+On Wireshark 5 (macOS for now), capture runs with `--process-info`: tshark (or
+the broker's dumpcap, which then writes pcapng, since plain pcap can't carry
+process blocks) tags each packet with `frame.process.pid` and
+`frame.process.name`. The flow tracker takes the process from the first packet
+that has one, and `lsof` becomes the fallback. `capture.ts` probes
+`tshark --version` once at startup and only asks for those fields on 5.x,
+because older tshark rejects unknown fields.
+
+Otherwise `process-names.ts` polls `lsof` keyed on `proto:localPort`. The interval is 2 s
 when idle. When the flow tracker sees a young unattributed flow, it signals a
 miss (sent to the broker as a `boost` message in brokered runs), which triggers
 an immediate poll and a 1 s interval for about 6 s. Rows for closed sockets are
