@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { applyLsofOutput, lookupProcess } from '../server/process-names';
 import { PROCESS_RETAIN_MS } from '../server/config';
 
-// lsof -FpcPn output: one field per line, p=pid c=command P=proto n=name.
+// lsof -FpcPn output: one field per line, p=pid c=command P=proto n=name (u=uid when -FpcuPn).
 const LSOF = [
   'p501',
   'cGoogle Chrome Helper',
@@ -19,6 +19,13 @@ const LSOF = [
 afterEach(() => vi.useRealTimers());
 
 describe('applyLsofOutput / lookupProcess', () => {
+  it('drops sockets whose owner uid the filter rejects', () => {
+    const out = ['p10', 'cmine', 'u501', 'PTCP', 'n10.0.0.2:40001->1.1.1.1:443', 'p11', 'ctheirs', 'u502', 'PTCP', 'n10.0.0.2:40002->1.1.1.1:443'].join('\n');
+    applyLsofOutput(out, (uid) => uid === 501);
+    expect(lookupProcess(40001, 'TCP')).toMatchObject({ processRaw: 'mine' });
+    expect(lookupProcess(40002, 'TCP')).toBeNull();
+  });
+
   it('maps proto:localPort to the owning process, names with spaces included', () => {
     applyLsofOutput(LSOF);
     expect(lookupProcess(50000, 'TCP')).toMatchObject({ processRaw: 'Google Chrome Helper', pid: 501 });

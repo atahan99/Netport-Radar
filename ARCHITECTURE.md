@@ -64,7 +64,7 @@ one process and `lsof` runs inline.
 | `privdrop.ts` | Drop target from `SUDO_UID`/`SUDO_GID`, `setgid`/`setgroups`/`setuid`, fail-closed check |
 | `home.ts` | Public-IP geolocation for the home airport |
 | `flow-tracker.ts` | Packets to flows (hostname and /64 merging keys), phase machine, metrics, classification, snapshot |
-| `process-names.ts` | `lsof -i -nP +c0 -FpcPn` polling, `proto:port` to process and PID |
+| `process-names.ts` | `lsof -i -nP +c0 -FpcuPn` polling, `proto:port` to process and PID |
 | `ws.ts` | WsHub: batching, init and error replay, origin/token gate, inbound validation |
 | `static.ts` | Static file server for `dist/`, confined to that directory |
 | `logger.ts` | In-memory NDJSON session log (capped at 200k lines) |
@@ -80,8 +80,10 @@ then emits `opened`. Data moves it to `cruise`; more than 5 s idle moves it to
 When started through sudo on macOS or Linux, `index.ts` does the following while
 it is still root:
 
-1. Creates a `0700` directory, hands it to the invoking user, and listens on a
-   Unix socket inside it.
+1. Creates a root-owned `0700` directory under `/tmp` and listens on a Unix
+   socket inside it. The listening descriptor keeps accepting after the drop,
+   and no user process can replace the socket path that root later connects
+   to. The broker removes the directory when it exits.
 2. Forks the broker and sends it `init` (backend, interface, socket path, a
    random nonce).
 3. Drops to `SUDO_UID`/`SUDO_GID` and exits if that fails or leaves it at uid 0.
@@ -96,7 +98,11 @@ is parsed directly.
 
 After the drop, the broker treats the parent as untrusted: `init` is accepted
 once, the `-Z` user comes from the broker's own environment, and every interface
-name is checked. The broker exits when the IPC channel closes, so it never
+name is checked. The socket path must look like one `index.ts` made, since root
+connects to it and deletes its directory. `lsof` rows owned by other login
+users (uid at or above 501 on macOS, 1000 on Linux, other than `SUDO_UID`) are
+dropped before the table reaches the parent; system daemons stay attributed.
+The broker exits when the IPC channel closes, so it never
 outlives the server. An interface switch restarts the capture in the broker,
 which opens a new socket connection, and the parent swaps decoders.
 

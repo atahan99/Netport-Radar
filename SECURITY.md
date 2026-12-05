@@ -28,3 +28,5 @@ These are documented in the README under "Known limitations":
 - LAN mode (`NETPORT_BIND`) is plain HTTP/WebSocket, with the token in the URL.
 - tshark dissects untrusted traffic as your user, without a sandbox.
 - Under sudo, `dumpcap`/`tcpdump` are resolved from `PATH` and run as root.
+- Under sudo, process names of system daemons (not other login users) are
+  attributed and sent to feed clients.

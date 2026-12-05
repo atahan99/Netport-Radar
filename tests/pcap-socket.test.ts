@@ -1,9 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import net from 'net';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, chmodSync, statSync, existsSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { startPcapReceiver } from '../server/pcap-socket';
+import { startPcapReceiver, makeSockPath, removeSockDir } from '../server/pcap-socket';
+import { SOCK_PATH_RE } from '../server/broker-protocol';
 
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((f) => f()));
@@ -64,3 +65,29 @@ describe('startDecoder (tcpdump text over the broker socket)', () => {
   });
 });
 
+
+describe('makeSockPath / removeSockDir', () => {
+  it('makes a 0700 dir under /tmp owned by the caller (root under sudo, never chowned)', () => {
+    const p = makeSockPath();
+    cleanups.push(() => removeSockDir(p));
+    expect(p).toMatch(SOCK_PATH_RE);
+    const st = statSync(join(p, '..'));
+    expect(st.mode & 0o777).toBe(0o700);
+    expect(st.uid).toBe(process.getuid!());
+  });
+
+  it('removes the dir, and never throws when it cannot (unprivileged parent after the drop)', () => {
+    const p = makeSockPath();
+    removeSockDir(p);
+    expect(existsSync(join(p, '..'))).toBe(false);
+    const dir = mkdtempSync(join(tmpdir(), 'netport-ro-'));
+    mkdirSync(join(dir, 'sub'));
+    writeFileSync(join(dir, 'sub', 'f'), '');
+    chmodSync(join(dir, 'sub'), 0o500);
+    cleanups.push(() => {
+      chmodSync(join(dir, 'sub'), 0o700);
+      rmSync(dir, { recursive: true, force: true });
+    });
+    expect(() => removeSockDir(join(dir, 'sub', 'pcap.sock'))).not.toThrow();
+  });
+});

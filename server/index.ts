@@ -6,7 +6,7 @@ import { execSync, fork } from 'child_process';
 import * as os from 'os';
 import net from 'net';
 import { lookup } from 'dns/promises';
-import { writeFileSync, mkdirSync, mkdtempSync, chownSync, rmSync, existsSync, statSync } from 'fs';
+import { writeFileSync, mkdirSync, existsSync, statSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { join } from 'path';
 import type { BackendInfo, HomeAirport } from '../src/types';
@@ -32,7 +32,7 @@ import { serveDist } from './static';
 import { resolvePrimaryHome, HOME_PROBE_HOSTS } from './home';
 import { resolveDropTarget, dropPrivileges, assertPrivilegesDropped, type DropTarget } from './privdrop';
 import { superviseCapture } from './capture-supervisor';
-import { startPcapReceiver } from './pcap-socket';
+import { startPcapReceiver, makeSockPath, removeSockDir } from './pcap-socket';
 import { logEvent, exportNdjson, resetLog } from './logger';
 import {
   startProcessPolling,
@@ -311,12 +311,11 @@ async function main(): Promise<void> {
   // Brokered path: fork the root broker, wire its IPC into the tracker/WS, then
   // drop this process to the invoking user. The broker owns tshark + lsof.
   async function startBrokeredCapture(target: DropTarget): Promise<CaptureControl> {
-    // Still root here. The pcap socket lives in a fresh 0700 dir handed to the
-    // invoking user, so after the drop only we (and root) can reach it.
-    const sockDir = mkdtempSync(join(os.tmpdir(), 'netport-'));
-    chownSync(sockDir, target.uid, target.gid);
-    const sockPath = join(sockDir, 'pcap.sock');
-    process.once('exit', () => rmSync(sockDir, { recursive: true, force: true })); // crash paths too
+    // Still root here. The pcap socket lives in a fresh root-owned 0700 dir and
+    // we listen before the drop: the listening fd keeps accepting afterwards,
+    // and no user process can touch the path root's broker connects to.
+    const sockPath = makeSockPath();
+    process.once('exit', () => removeSockDir(sockPath)); // pre-drop failures; the broker removes it otherwise
     const nonce = randomBytes(16).toString('hex');
     let decoder: Decoder | null = null;
     const pcapServer = await startPcapReceiver(sockPath, nonce, (sock) => {
@@ -372,7 +371,6 @@ async function main(): Promise<void> {
         broker.kill();
         decoder?.stop();
         pcapServer.close();
-        rmSync(sockDir, { recursive: true, force: true });
       },
     };
   }
