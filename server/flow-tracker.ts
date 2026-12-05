@@ -145,12 +145,15 @@ export class FlowTracker {
     host?: string,
   ): { key: string; flow: Flow | undefined } {
     // Literal 5-tuple wins — FIN/RST and data packets without SNI must stay on-session.
-    const literal = this.byTuple.get(`${localIp}:${localPort}>${remoteIp}:${remotePort}:${proto}`);
+    const tuple = `${localIp}:${localPort}>${remoteIp}:${remotePort}:${proto}`;
+    const literal = this.byTuple.get(tuple);
     if (literal) return { key: literal.storageKey, flow: literal };
 
     const key = this.flowKey(localIp, localPort, remoteIp, remotePort, proto, host);
     const direct = this.flows.get(key);
-    if (direct) return { key, flow: direct };
+    // A closed flow (kept CLOSED_TTL_MS) only swallows its own late packets; a
+    // new connection to the same host gets a fresh flow under that key.
+    if (direct && (!direct.closedAt || this.tupleKey(direct.flight) === tuple)) return { key, flow: direct };
 
     const h = canonicalHost(host, remoteIp);
     if (h) {
@@ -208,23 +211,9 @@ export class FlowTracker {
     if (newKey === key) return;
 
     const existing = this.flows.get(newKey);
-    if (existing && existing !== flow) {
+    if (existing && existing !== flow && !existing.closedAt) {
       this.absorbFlow(existing, flow, key);
       return;
-    }
-
-    for (const [, other] of this.flows) {
-      if (other === flow || other.closedAt) continue;
-      const oh = canonicalHost(other.flight.sni || other.flight.hostname, other.flight.dstIp);
-      if (
-        oh === h &&
-        other.flight.srcIp === f.srcIp &&
-        other.flight.dstPort === f.dstPort &&
-        other.flight.protocol === f.protocol
-      ) {
-        this.absorbFlow(other, flow, key);
-        return;
-      }
     }
 
     this.flows.delete(key);
@@ -281,10 +270,10 @@ export class FlowTracker {
     const now = Date.now();
     if (!flow) {
       // Bounded: a port scan or spoofed flood must not grow memory without
-      // limit. Existing flows keep updating; new ones wait for room.
+      // limit, nor lock real traffic out — evict one flow to make room.
       if (this.flows.size >= MAX_FLOWS) {
+        this.evictOne();
         this.opts.onFlowLimit?.();
-        return;
       }
       flow = this.create(p, localIp, localPort, remoteIp, remotePort, now, key);
       this.flows.set(key, flow);
@@ -313,6 +302,24 @@ export class FlowTracker {
     }
     // data resumes → back to cruise
     if (flow.opened && f.phase === 'hold') this.setPhase(flow, 'cruise');
+  }
+
+  // Victim: the oldest flow the client can't see (closed or never opened —
+  // Map order is creation order), else the one idle longest. O(n), but only
+  // runs while the table is full.
+  private evictOne(): void {
+    let victim: Flow | undefined;
+    for (const flow of this.flows.values()) {
+      if (flow.closedAt || !flow.opened) {
+        victim = flow;
+        break;
+      }
+      if (!victim || flow.lastPacketAt < victim.lastPacketAt) victim = flow;
+    }
+    if (!victim) return;
+    if (victim.opened && !victim.closedAt) this.close(victim); // client drops it too
+    this.unindexFlow(victim);
+    this.flows.delete(victim.storageKey);
   }
 
   private create(
@@ -411,7 +418,7 @@ export class FlowTracker {
       void resolveHostname(remoteIp).then((name) => {
         this.ptrInflight--;
         const flow = this.flows.get(flowKey);
-        if (!flow || flow.hostnameResolved || name === remoteIp) return;
+        if (!flow || flow.closedAt || flow.hostnameResolved || name === remoteIp) return;
         flow.flight.hostname = name;
         flow.hostnameResolved = true;
         // Process livery (brand color) wins; only hash the hostname when the
