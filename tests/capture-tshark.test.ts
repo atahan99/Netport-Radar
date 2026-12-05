@@ -130,6 +130,8 @@ describe('portBasedDetect', () => {
   it('maps well-known ports', () => {
     expect(portBasedDetect('UDP', 53)).toBe('DNS');
     expect(portBasedDetect('TCP', 853)).toBe('DoT');
+    expect(detectFromFrameProtos('eth:ip:tcp:tls:dns', 853).detectedProtocol).toBe('DoT');
+    expect(detectFromFrameProtos('eth:ip:tcp:tls:dns', 443).detectedProtocol).toBe('DoH');
     expect(portBasedDetect('UDP', 853)).toBe('DoQ');
     expect(portBasedDetect('UDP', 51820)).toBe('WireGuard');
     expect(portBasedDetect('TCP', 22)).toBe('SSH');

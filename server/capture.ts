@@ -263,12 +263,13 @@ export function detectFromFrameProtos(
   else if (frameProtos.includes('vxlan')) detectedProtocol = 'VXLAN';
   else if (frameProtos.includes('geneve')) detectedProtocol = 'Geneve';
   else if (frameProtos.includes('quic')) detectedProtocol = frameProtos.includes('dns') ? 'DoQ' : 'QUIC';
+  // DoT before DoH: dns+tls on 853 would otherwise always match the DoH branch.
+  else if (frameProtos.includes('dns') && frameProtos.includes('tls') && dstPort === 853) detectedProtocol = 'DoT';
   else if (
     frameProtos.includes('dns') &&
     (frameProtos.includes('tls') || frameProtos.includes('http2') || frameProtos.includes('http3'))
   )
     detectedProtocol = 'DoH';
-  else if (frameProtos.includes('dns') && frameProtos.includes('tls') && dstPort === 853) detectedProtocol = 'DoT';
   else if (frameProtos.includes('mdns')) detectedProtocol = 'mDNS';
   else if (frameProtos.includes('llmnr')) detectedProtocol = 'LLMNR';
   else if (frameProtos.includes('dns')) detectedProtocol = 'DNS';

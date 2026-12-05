@@ -52,7 +52,8 @@ export function isMulticast(ip: string): boolean {
 let counter = 0;
 export function callsign(proto: string): string {
   const prefix = (proto.replace(/[^A-Za-z]/g, '').slice(0, 3) || 'NET').toUpperCase();
-  const hex = ((counter++ * 2654435761) >>> 0).toString(16).toUpperCase().padStart(6, '0').slice(-6);
+  // Math.imul keeps the product exact; plain * loses low bits past ~3.4M flows.
+  const hex = (Math.imul(counter++, 2654435761) >>> 0).toString(16).toUpperCase().padStart(6, '0').slice(-6);
   return `${prefix}-${hex}`;
 }
 
