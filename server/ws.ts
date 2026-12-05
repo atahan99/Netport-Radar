@@ -171,6 +171,12 @@ export class WsHub {
     this.broadcast({ type: 'error', code, message });
   }
 
+  // A one-off warning (the client shows a toast): not replayed to late joiners,
+  // and not cleared by the next packet the way a capture error is.
+  notice(code: string, message: string): void {
+    this.broadcast({ type: 'error', code, message });
+  }
+
   private flush(): void {
     if (this.queue.length === 0) return;
     const events = this.queue;

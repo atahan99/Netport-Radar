@@ -31,7 +31,7 @@ export default function Toasts() {
             <span className="leading-snug">{t.message}</span>
             <button
               onClick={() => dismiss(t.id)}
-              className="ml-1 shrink-0 opacity-60 transition-opacity hover:opacity-100"
+              className="-my-1.5 -mr-1.5 ml-0.5 shrink-0 p-1.5 opacity-60 transition-opacity hover:opacity-100"
               aria-label="Dismiss"
             >
               <X className="h-3 w-3" />

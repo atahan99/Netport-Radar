@@ -56,6 +56,8 @@ export function useLiveFlights(enabled: boolean): void {
     let closed = false;
 
     const resetFlights = () => {
+      // Landed flights aren't in the server's snapshot; retire them so session stats keep them.
+      useFlightsStore.getState().retire(flights.filter((f) => f.phase === 'landed'));
       state.clear();
       arcProgressLive.clear();
       useFlightsStore.getState().selectFlight(null); // ids may collide after a server restart

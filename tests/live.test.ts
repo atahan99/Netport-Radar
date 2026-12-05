@@ -187,6 +187,19 @@ describe('useLiveFlights reconnect', () => {
     expect(useFlightsStore.getState().selectedFlightId).toBeNull();
   });
 
+  it('a reset retires landed flights so session stats keep them', () => {
+    useFlightsStore.setState({ retired: [] });
+    renderHook(() => useLiveFlights(true));
+    const ws = FakeWS.instances[0];
+    ws.open();
+    const base = { homeAirports: [], backend: { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: [] } };
+    ws.message({ type: 'init', ...base, flights: [makeFlight({ id: 'A' }), makeFlight({ id: 'B' })] });
+    ws.message({ type: 'batch', events: [{ event: 'closed', id: 'A', bytesTotal: 1, durationMs: 1 }] });
+    vi.advanceTimersByTime(200);
+    ws.message({ type: 'reset' });
+    expect(useFlightsStore.getState().retired.map((f) => f.id)).toEqual(['A']);
+  });
+
   it('init after a reconnect replaces the flight list with the snapshot', () => {
     renderHook(() => useLiveFlights(true));
     const ws1 = FakeWS.instances[0];

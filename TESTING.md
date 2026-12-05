@@ -14,8 +14,9 @@ tools), the flow tracker's phase machine and snapshot, the capture supervisor,
 the WebSocket hub's origin/token gate and inbound validation, the static
 server's path confinement, the pcap socket's nonce check, the `lsof` parser and
 retention, and the live client's reconnect and init handling against a fake
-WebSocket. The React views, process wiring in `server/index.ts` and three.js mesh
-construction are checked live instead (below).
+WebSocket. The board, filter panel, filter chips and scene announcer have
+component tests on happy-dom. The map and globe views, process wiring in
+`server/index.ts` and three.js mesh construction are checked live instead (below).
 
 ## Live checks
 
@@ -80,8 +81,10 @@ tshark isn't installed; CI installs it).
 
 ### Self-noise
 
-The geolocation hosts (`ipapi.co`, `api.ipify.org`) are resolved at
-boot into `selfProbeIps` and never become flights. The flow tracker also drops
+The geolocation hosts (`ipapi.co`, `api.ipify.org`) are resolved into
+`selfProbeIps` around each home lookup, and their traffic is dropped for about
+10 s afterwards. ipapi.co shares Cloudflare anycast IPs, so a permanent filter
+would hide unrelated sites. The flow tracker also drops
 loopback, multicast, and `*.in-addr.arpa` / `*.ip6.arpa` PTR lookups.
 
 ### Browser

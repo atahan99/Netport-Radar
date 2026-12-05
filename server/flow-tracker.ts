@@ -158,6 +158,9 @@ export class FlowTracker {
     // A flow that saw FIN/RST (or is closed) only takes its own late packets. A new
     // connection to the same host gets its own flow on its tuple key — joining
     // would land its SNI packet on a flight that is about to land.
+    // Closed by silence (no FIN/RST): the same tuple talking again is a resumed
+    // session, not a late packet. Leaving flow undefined replaces the closed flow.
+    if (direct?.closedAt !== undefined && !direct.finRst) return { key, flow: undefined };
     if (direct && !(isEnding(direct) && this.tupleKey(direct.flight) !== tuple)) return { key, flow: direct };
     if (direct) {
       const own = this.flowKey(localIp, localPort, remoteIp, remotePort, proto);

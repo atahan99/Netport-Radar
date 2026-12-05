@@ -54,6 +54,10 @@ export default function Legend() {
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
+        // Non-modal: Tab out of the panel closes it, as a click outside does.
+        onBlur={(e) => {
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) close();
+        }}
         aria-label="Legend"
       >
         <div className="mb-2 flex items-center justify-between">

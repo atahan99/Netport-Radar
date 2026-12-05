@@ -388,6 +388,18 @@ describe('flow lookup (indexed findFlow)', () => {
     tracker.stop();
   });
 
+  it('a flow closed by silence reopens when the same tuple resumes', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ host: 'x.com', length: 100 }));
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(121_000); // stale → closed
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(1);
+    tracker.ingest(pkt({ host: 'x.com', length: 500 }));
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(2);
+    tracker.stop();
+  });
+
   it('closed flows do not receive new packets and do not reopen', async () => {
     const { events, tracker } = setup();
     tracker.ingest(pkt({ host: 'x.com', length: 100 }));
