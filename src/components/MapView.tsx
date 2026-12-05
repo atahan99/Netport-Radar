@@ -191,7 +191,12 @@ export default function MapView() {
       // would overlap a higher-priority one is hidden. Re-laid out when the
       // flights changed or the map moved (chips move on screen with it).
       {
-        const boxes: ChipBox[] = [];
+        // Home/VPN labels go first so they always win: makeHomeEl draws them
+        // 12px below the dot, ~13px tall. Their ids never match a flight.
+        const boxes: ChipBox[] = homeAirports.map((a) => {
+          const pt = map.project([a.lng, a.lat]);
+          return { id: `home:${a.id}`, x: pt.x, y: pt.y + 25, ...chipSize(a.label) };
+        });
         const ranked = rendered
           .filter((f) => f.geoConfidence !== 'none' && markers.has(f.id))
           .sort(
@@ -205,7 +210,7 @@ export default function MapView() {
           // Chip sits above the plane icon (~10px) with a 4px gap.
           boxes.push({ id: f.id, x: pt.x, y: pt.y - 12, ...chipSize(`${f.id} ${geoFlagLabel(f)}`) });
         }
-        topChips = placeChips(boxes, map.getZoom() >= 5 ? Infinity : TOP_CHIPS);
+        topChips = placeChips(boxes, map.getZoom() >= 5 ? Infinity : TOP_CHIPS + homeAirports.length);
       }
 
       if (!sigChanged) return; // only the view moved: overlays are unchanged
