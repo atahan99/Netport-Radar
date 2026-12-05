@@ -92,7 +92,9 @@ export class WsHub {
   private ready: boolean;
   private lastError: { code: string; message: string } | null = null;
   private needsResync = new WeakSet<WebSocket>(); // missed a message → owes a fresh init
-  private exporting = new WeakSet<WebSocket>(); // export frame still draining
+  // Export frame still draining. A Set, not per-socket: one export at a time in the
+  // whole hub, so clients that never read can't each pin ~80 MB.
+  private exporting = new Set<WebSocket>();
   onClient: ((msg: ClientMessage, reply: (m: ServerMessage) => void) => void) | null = null;
 
   constructor(
@@ -216,7 +218,7 @@ export class WsHub {
   // silently dropped; a client already behind or mid-export gets an explicit error.
   private sendExport(ws: WebSocket, data: string): void {
     if (ws.readyState !== WebSocket.OPEN) return;
-    if (this.exporting.has(ws) || ws.bufferedAmount > WS_SKIP_BUFFERED) {
+    if (this.exporting.size > 0 || ws.bufferedAmount > WS_SKIP_BUFFERED) {
       const busy: ServerMessage = {
         type: 'error',
         code: 'export_busy',

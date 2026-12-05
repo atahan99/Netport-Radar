@@ -213,6 +213,12 @@ describe('WsHub backpressure and readiness', () => {
     sendTo(busy, { type: 'log', ndjson: 'x' });
     sendTo(busy, { type: 'log', ndjson: 'x' });
     expect(busy.sent.map((m) => m.type)).toEqual(['log', 'error']);
+    const other = fakeWs(0); // one export in flight hub-wide
+    sendTo(other, { type: 'log', ndjson: 'x' });
+    expect(other.sent.map((m) => m.type)).toEqual(['error']);
+    busy.cbs[0]();
+    sendTo(other, { type: 'log', ndjson: 'x' });
+    expect(other.sent.map((m) => m.type)).toEqual(['error', 'log']);
   });
 
   it('refuses connections until marked ready', async () => {
