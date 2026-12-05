@@ -44,6 +44,14 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 - Brokered (sudo) capture on Wireshark 5 died within seconds once process info
   was on: `tshark -i -` stopped at the first pause in the stream. The decoder now
   reads the pipe with `tshark -r /dev/stdin`.
+- Switching interface could leave planes from the old capture that never landed.
+- The browser kept every landed flight for 60 s; a port scan could pile up
+  thousands. It now keeps at most the newest 500.
+- Arctic: badges, the flight ID and the Log's in/out labels were 2.3–2.8:1 on
+  white; they now use darker shades (5:1 or better).
+- Small grey labels on dark themes reach 4.5:1, the upload/download rates no
+  longer wrap and resize the toolbar, and phone board rows show the host
+  instead of the process name.
 
 ### Security
 - The brokered capture socket now lives in a root-owned 0700 directory under a

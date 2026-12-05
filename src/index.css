@@ -201,6 +201,37 @@ body {
   --color-amber-400: #b45309;
   --color-orange-400: #c2410c;
   --color-amber-300: #92400e;
+  /* Badges (phase, protocol, VPN): pale fill, -800 text. */
+  --color-blue-300: #1e40af;
+  --color-emerald-300: #065f46;
+  --color-orange-300: #9a3412;
+  --color-green-300: #166534;
+  --color-violet-300: #5b21b6;
+  --color-red-300: #991b1b;
+  --color-cyan-300: #155e75;
+  --color-teal-300: #115e59;
+  --color-purple-300: #6b21a8;
+  --color-pink-300: #9d174d;
+  --color-blue-900: #dbeafe;
+  --color-emerald-900: #d1fae5;
+  --color-amber-900: #fef3c7;
+  --color-orange-900: #ffedd5;
+  --color-green-900: #dcfce7;
+  --color-violet-900: #ede9fe;
+  --color-red-900: #fee2e2;
+  --color-cyan-900: #cffafe;
+  --color-teal-900: #ccfbf1;
+  --color-purple-900: #f3e8ff;
+  --color-pink-900: #fce7f3;
+  /* Arctic's sky accent is 2.8:1 on white; sky-700 for text, rings and stripes. */
+  --theme-accent: #0369a1;
+  --in-color: #15803d;
+}
+
+/* Dark themes: Tailwind's zinc-500 is 4.1:1 on zinc-950, and it carries the
+   HUD's small labels. Nudged to 4.5:1+ (light panels remap it above). */
+:root {
+  --color-zinc-500: #82828b;
 }
 [data-theme-mode='light'] .hud-panel .hud-scroll::-webkit-scrollbar-thumb,
 [data-theme-mode='light'] .hud-panel.hud-scroll::-webkit-scrollbar-thumb {

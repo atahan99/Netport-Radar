@@ -15,7 +15,7 @@ const TABS: { id: BoardTab; label: string }[] = [
   { id: 'inbound', label: 'Arrivals' },
   { id: 'log', label: 'Log' },
 ];
-const IN_COLOR = '#22c55e';
+const IN_COLOR = 'var(--in-color, #22c55e)';
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
 
 // Spoken label for a row — the visible content is terse mono, so spell it out.
@@ -150,7 +150,7 @@ export function Board() {
                 className={cn(
                   'flex w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] outline-none hover:bg-zinc-900/70 focus-visible:bg-zinc-900 focus-visible:ring-1 focus-visible:ring-ring',
                   selectedId === f.id && 'bg-zinc-900',
-                  landed && !isLog && 'text-zinc-500 line-through opacity-70',
+                  landed && !isLog && 'text-zinc-500 line-through',
                   isLog && 'border-l-2 text-[10px] leading-snug',
                   isLog && landed && 'opacity-60',
                 )}
@@ -196,15 +196,16 @@ export function Board() {
                     <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: f.liveryColor }} />
                     <span className="w-[76px] shrink-0 whitespace-nowrap text-zinc-300">{f.id}</span>
                     <span className="min-w-0 flex-1 truncate text-zinc-400">
-                      {f.process !== '—' && <span className="text-zinc-300">{f.process} · </span>}
+                      {/* Phones: the host is what tells rows apart; the process is in the card and the label. */}
+                      {f.process !== '—' && <span className="text-zinc-300 max-[480px]:hidden">{f.process} · </span>}
                       {f.hostname}
                     </span>
                     {/* Fixed-width trailing columns (country · phase · VPN slot) so
                     flags and statuses line up whether or not a row has a badge. */}
-                    <span className="flex w-[46px] shrink-0 items-center gap-1 font-mono text-[10px]">
+                    <span className="flex w-[46px] shrink-0 items-center gap-1 font-mono text-[10px] max-[480px]:w-[18px]">
                       {geo}
                       {/* A flag emoji alone is hard to read; ~CC / ?? already show the code. */}
-                      {geo === f.countryFlag && <span className="text-zinc-400">{f.country}</span>}
+                      {geo === f.countryFlag && <span className="text-zinc-400 max-[480px]:hidden">{f.country}</span>}
                     </span>
                     <span className={cn('w-[60px] shrink-0 text-right', PHASE_META[f.phase].textClass)}>
                       {f.phase.toUpperCase()}

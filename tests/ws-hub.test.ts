@@ -127,6 +127,17 @@ describe('WsHub inbound validation', () => {
     ws.close();
   });
 
+  it('reset drops events queued by the old capture', async () => {
+    const { hub, port } = makeHub(null);
+    const { ws, msgs } = await connect(port);
+    hub.enqueue({ event: 'opened', flight: {} } as never);
+    hub.reset();
+    hub.broadcastInit();
+    await new Promise((r) => setTimeout(r, 250)); // > one flush interval
+    expect(msgs.map((m) => m.type)).toEqual(['init', 'reset', 'init']);
+    ws.close();
+  });
+
   it('stops replaying an error once cleared', async () => {
     const { hub, port } = makeHub(null);
     hub.error('capture_error', 'restarting');

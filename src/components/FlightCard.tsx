@@ -118,7 +118,7 @@ function CardBody({
           <div className="truncate text-[10px] uppercase tracking-wider text-zinc-500">{home?.label ?? 'Your PC'}</div>
           <div className="truncate text-zinc-300">{f.srcIp}:{f.srcPort}</div>
         </div>
-        <div className="flex shrink-0 flex-col items-center px-1 leading-none text-zinc-600">
+        <div className="flex shrink-0 flex-col items-center px-1 leading-none text-zinc-500">
           <span aria-hidden style={{ color: f.liveryColor }}>✈</span>
           <span className="mt-0.5 text-[9px]">{f.direction === 'inbound' ? '←' : '→'}</span>
         </div>

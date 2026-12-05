@@ -157,6 +157,7 @@ export class WsHub {
 
   reset(): void {
     this.lastError = null;
+    this.queue = []; // events from the old capture must not follow the reset
     this.broadcast({ type: 'reset' });
   }
 

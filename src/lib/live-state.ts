@@ -123,6 +123,23 @@ export class LiveState {
     return lf;
   }
 
+  // Drop landed flights older than ttl, and beyond maxLanded keep only the newest:
+  // a port scan lands hundreds of flows a second, and every frame walks this list.
+  pruneLanded(now: number, ttl: number, maxLanded: number): LiveFlight[] {
+    const landed = this.flights.filter((f) => f.phase === 'landed');
+    const drop = new Set(landed.filter((f) => now - f.phaseStartedAt > ttl));
+    const kept = landed.filter((f) => !drop.has(f));
+    if (kept.length > maxLanded) {
+      kept.sort((a, b) => a.phaseStartedAt - b.phaseStartedAt);
+      for (const f of kept.slice(0, kept.length - maxLanded)) drop.add(f);
+    }
+    if (drop.size === 0) return [];
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      if (drop.has(this.flights[i])) this.remove(i);
+    }
+    return [...drop];
+  }
+
   // Returns true when the change should reach the views immediately
   // (membership or phase), false for metric-only updates.
   apply(e: FlightEvent, now: number): boolean {
