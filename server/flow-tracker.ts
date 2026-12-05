@@ -276,8 +276,9 @@ export class FlowTracker {
       // limit, nor lock real traffic out — evict one flow to make room.
       if (this.flows.size >= MAX_FLOWS) {
         this.opts.onFlowLimit?.();
-        // evictOne is O(n): a flood gets a bounded budget per tick, then new flows wait.
-        if (this.evictionsThisTick >= EVICTIONS_PER_TICK) return;
+        // evictOne is O(n): inbound floods (spoofable) get a bounded budget per tick;
+        // connections this machine starts always get a slot.
+        if (!out && this.evictionsThisTick >= EVICTIONS_PER_TICK) return;
         this.evictionsThisTick++;
         this.evictOne();
       }

@@ -536,14 +536,17 @@ describe('resource bounds', () => {
     tracker.stop();
   });
 
-  it('caps evictions per tick so a flood cannot force an O(n) scan per packet', async () => {
+  it('budgets evictions for inbound floods but always admits outbound flows', async () => {
     const { MAX_FLOWS } = await import('../server/config');
     const { tracker } = setup();
+    const inbound = (i: number) =>
+      pkt({ srcIp: `172.16.${(i >> 8) & 255}.${i & 255}`, dstIp: '192.168.1.5', srcPort: 40000, dstPort: 1024 + i, direction: 'inbound', protocol: 'UDP', detectedProtocol: 'UDP' });
     for (let i = 0; i < MAX_FLOWS; i++) tracker.ingest(udp(i));
-    for (let i = 0; i < 200; i++) tracker.ingest(udp(MAX_FLOWS + i)); // same tick
-    const ips = new Set([...flowsOf(tracker).values()].map((f) => f.flight.dstIp));
-    expect(ips.has(udp(MAX_FLOWS + 49).dstIp)).toBe(true); // within budget
-    expect(ips.has(udp(MAX_FLOWS + 50).dstIp)).toBe(false); // over budget: waits
+    for (let i = 0; i < 200; i++) tracker.ingest(inbound(i)); // same tick
+    const remotes = () => [...flowsOf(tracker).values()].map((f) => JSON.stringify(f.flight));
+    expect(remotes().filter((s) => s.includes('172.16.')).length).toBe(50); // budget spent
+    tracker.ingest(pkt({ dstIp: '8.8.8.8', host: 'real.example' })); // outbound, still same tick
+    expect(remotes().some((s) => s.includes('8.8.8.8'))).toBe(true);
     tracker.stop();
   });
 });
