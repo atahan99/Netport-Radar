@@ -3,7 +3,7 @@
 // (port-based) → node-pcap (Windows last resort, stub). DPI runs locally —
 // nothing leaves the machine.
 
-import { spawn, execSync, type ChildProcess } from 'child_process';
+import { spawn, execSync, execFileSync, type ChildProcess } from 'child_process';
 import { existsSync } from 'fs';
 import { dirname, join } from 'path';
 import type { Readable } from 'stream';
@@ -33,6 +33,8 @@ export interface RawPacket {
   host?: string; // SNI / HTTP Host / DNS query name when visible (tshark)
   tcpFin?: boolean;
   tcpRst?: boolean;
+  pid?: number; // per-packet process (Wireshark 5 --process-info)
+  procName?: string;
 }
 
 // ── tshark path: prefer PATH (Homebrew), fall back to the Wireshark.app binary ──
@@ -66,18 +68,40 @@ export function dumpcapPath(): string {
   return t === 'tshark' ? 'dumpcap' : join(dirname(t), 'dumpcap');
 }
 
+// ── tshark version ─────────────────────────────────────────────────────────
+// `tshark --version` first line: "TShark (Wireshark) 5.0.0 (v5.0.0-0-g…)".
+export function parseTsharkVersion(out: string): { major: number; minor: number } | null {
+  const m = /TShark \(Wireshark\) (\d+)\.(\d+)/.exec(out);
+  return m ? { major: Number(m[1]), minor: Number(m[2]) } : null;
+}
+
+let versionCache: string | null | undefined;
+// Raw `--version` output, or null when tshark is missing. Probed once per process.
+export function tsharkVersionText(): string | null {
+  if (versionCache !== undefined) return versionCache;
+  try {
+    versionCache = execFileSync(tsharkPath(), ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    versionCache = null;
+  }
+  return versionCache;
+}
+
+// Wireshark 5 tags packets with the owning process (frame.process.*).
+// shortcut: enabled on macOS only (verified via PKTAP); Linux/Windows unverified, enable after a live test there.
+export function processInfoSupported(): boolean {
+  if (process.platform !== 'darwin') return false;
+  const v = parseTsharkVersion(tsharkVersionText() ?? '');
+  return v !== null && v.major >= 5;
+}
+
 // ── Backend auto-detect ────────────────────────────────────────────────────
 export function detectBackend(): CaptureBackend {
   // Force a specific backend (testing the tcpdump path on a tshark machine,
   // and the parser fixtures).
   const override = process.env.NETPORT_BACKEND;
   if (override === 'tshark' || override === 'tcpdump' || override === 'pcap') return override;
-  try {
-    execSync(`"${tsharkPath()}" --version`, { stdio: 'ignore' });
-    return 'tshark';
-  } catch {
-    /* no tshark */
-  }
+  if (tsharkVersionText() !== null) return 'tshark';
   if (os.platform() !== 'win32') {
     try {
       execSync('tcpdump --version', { stdio: 'ignore' });
@@ -108,15 +132,13 @@ const TSHARK_FIELDS = [
   'tcp.flags.fin',
   'tcp.flags.reset',
 ];
+// Appended only on Wireshark 5+: older tshark rejects unknown -e fields.
+const PROCESS_FIELDS = ['frame.process.pid', 'frame.process.name'];
 
-const TSHARK_OUTPUT_ARGS = [
-  '-l',
-  '-n',
-  '-T', 'fields',
-  '-E', 'separator=\t',
-  '-E', 'occurrence=f',
-  ...TSHARK_FIELDS.flatMap((f) => ['-e', f]),
-];
+export function tsharkOutputArgs(processInfo: boolean): string[] {
+  const fields = processInfo ? [...TSHARK_FIELDS, ...PROCESS_FIELDS] : TSHARK_FIELDS;
+  return ['-l', '-n', '-T', 'fields', '-E', 'separator=\t', '-E', 'occurrence=f', ...fields.flatMap((f) => ['-e', f])];
+}
 const TSHARK_ERR = /error|permission|denied|couldn't|failed/i;
 const TCPDUMP_ERR = /error|permission|denied/i;
 
@@ -180,9 +202,13 @@ export function startTshark(
   onPacket: (p: RawPacket) => void,
   onError: (msg: string) => void,
 ): ChildProcess {
-  const args = ['-i', iface, '--no-promiscuous-mode', '-f', CAPTURE_FILTER, ...TSHARK_OUTPUT_ARGS];
+  const pi = processInfoSupported();
+  const args = ['-i', iface, '--no-promiscuous-mode', '-f', CAPTURE_FILTER, ...(pi ? ['--process-info'] : []), ...tsharkOutputArgs(pi)];
   return spawnLineReader(tsharkPath(), args, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError);
 }
+
+// tshark 5 prints booleans as True/False in -T fields; older builds printed 1/0.
+const isSet = (v: string) => v === '1' || v === 'True';
 
 export function parseTsharkLine(line: string, localIps: Set<string>): RawPacket | null {
   if (!line) return null;
@@ -201,6 +227,7 @@ export function parseTsharkLine(line: string, localIps: Set<string>): RawPacket 
   const httpHost = at(12);
 
   const { detectedProtocol, protocol } = detectFromFrameProtos(frameProtos, dstPort);
+  const pid = Number(at(15)) || undefined;
 
   return {
     srcIp,
@@ -213,8 +240,10 @@ export function parseTsharkLine(line: string, localIps: Set<string>): RawPacket 
     direction: localIps.has(srcIp) ? 'outbound' : 'inbound',
     isIPv6: srcIp.includes(':'),
     host: sni || httpHost || dnsQuery || undefined,
-    tcpFin: at(13) === '1',
-    tcpRst: at(14) === '1',
+    tcpFin: isSet(at(13)),
+    tcpRst: isSet(at(14)),
+    pid,
+    procName: pid ? at(16) || undefined : undefined,
   };
 }
 
@@ -234,12 +263,13 @@ export function detectFromFrameProtos(
   else if (frameProtos.includes('vxlan')) detectedProtocol = 'VXLAN';
   else if (frameProtos.includes('geneve')) detectedProtocol = 'Geneve';
   else if (frameProtos.includes('quic')) detectedProtocol = frameProtos.includes('dns') ? 'DoQ' : 'QUIC';
+  // DoT before DoH: dns+tls on 853 would otherwise always match the DoH branch.
+  else if (frameProtos.includes('dns') && frameProtos.includes('tls') && dstPort === 853) detectedProtocol = 'DoT';
   else if (
     frameProtos.includes('dns') &&
     (frameProtos.includes('tls') || frameProtos.includes('http2') || frameProtos.includes('http3'))
   )
     detectedProtocol = 'DoH';
-  else if (frameProtos.includes('dns') && frameProtos.includes('tls') && dstPort === 853) detectedProtocol = 'DoT';
   else if (frameProtos.includes('mdns')) detectedProtocol = 'mDNS';
   else if (frameProtos.includes('llmnr')) detectedProtocol = 'LLMNR';
   else if (frameProtos.includes('dns')) detectedProtocol = 'DNS';
@@ -507,7 +537,10 @@ export function startRawCapture(
 ): ChildProcess | null {
   let proc: ChildProcess;
   if (backend === 'tshark') {
-    proc = spawn(dumpcapPath(), ['-i', iface, '-p', '-f', CAPTURE_FILTER, '-F', 'pcap', '-q', '-w', '-'], {
+    // Process info lives in pcapng blocks; plain pcap can't carry it.
+    const pi = processInfoSupported();
+    const fmt = pi ? ['--process-info', '-F', 'pcapng'] : ['-F', 'pcap'];
+    proc = spawn(dumpcapPath(), ['-i', iface, '-p', '-f', CAPTURE_FILTER, ...fmt, '-q', '-w', '-'], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     watchStderr(proc, TSHARK_ERR, onError);
@@ -540,7 +573,7 @@ export function startDecoder(
   }
   // -i - (not -r -): tshark refuses to read a socket as a file; as a live
   // "interface" it accepts any pcap stream on stdin.
-  const args = ['-i', '-', ...TSHARK_OUTPUT_ARGS];
+  const args = ['-i', '-', ...tsharkOutputArgs(processInfoSupported())];
   const proc = spawnLineReader(tsharkPath(), args, parseTsharkLine, TSHARK_ERR, localIps, onPacket, onError, input);
   let stopped = false;
   // A dissector crash is what the privilege split contains; make it visible and

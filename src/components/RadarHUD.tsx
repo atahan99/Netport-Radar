@@ -3,6 +3,7 @@ import { useFlightsStore } from '@/store/flights';
 import { useFiltersStore } from '@/store/filters';
 import { THEME_BY_ID } from '@/lib/themes';
 import { liveSummary } from '@/lib/session-stats';
+import { reducedMotion } from '@/lib/motion';
 
 const S = 120;
 
@@ -42,6 +43,9 @@ export default function RadarHUD() {
     const cy = S / 2;
     let sweep = 0;
     let raf = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Reduced motion: no sweep; blips drawn steady, refreshed once a second.
+    const still = reducedMotion();
 
     const draw = () => {
       const [cr, cg, cb] = rgb.current;
@@ -78,7 +82,7 @@ export default function RadarHUD() {
           const y = cy - r * Math.cos(ang);
           const angDeg = (ang * 180) / Math.PI;
           const delta = (sweep - angDeg + 360) % 360;
-          const alpha = delta < 90 ? 1 - delta / 90 : 0;
+          const alpha = still ? 0.8 : delta < 90 ? 1 - delta / 90 : 0;
           if (alpha > 0.03) {
             ctx.fillStyle = col(alpha);
             ctx.beginPath();
@@ -88,6 +92,10 @@ export default function RadarHUD() {
         }
       }
 
+      if (still) {
+        timer = setTimeout(() => (raf = requestAnimationFrame(draw)), 1000);
+        return;
+      }
       const sr = (sweep * Math.PI) / 180;
       ctx.strokeStyle = col(0.6);
       ctx.lineWidth = 1.5;
@@ -100,7 +108,10 @@ export default function RadarHUD() {
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
   }, []);
 
   return (

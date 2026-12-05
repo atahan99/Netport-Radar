@@ -18,6 +18,9 @@ import {
   startDecoder,
   resolvedPath,
   tsharkPath,
+  tsharkVersionText,
+  parseTsharkVersion,
+  processInfoSupported,
   dumpcapPath,
   type CaptureBackend,
   type RawPacket,
@@ -140,7 +143,11 @@ async function main(): Promise<void> {
   const backend: CaptureBackend = detectBackend();
   // Root runs these binaries (brokered mode), so say exactly which ones.
   if (backend === 'tshark') {
-    console.log(`[capture] tshark=${resolvedPath(tsharkPath())} dumpcap=${resolvedPath(dumpcapPath())}`);
+    const v = parseTsharkVersion(tsharkVersionText() ?? '');
+    console.log(
+      `[capture] tshark=${resolvedPath(tsharkPath())} dumpcap=${resolvedPath(dumpcapPath())}` +
+        ` version=${v ? `${v.major}.${v.minor}` : 'unknown'} process-info=${processInfoSupported() ? 'on' : 'off'}`,
+    );
   } else if (backend === 'tcpdump') {
     console.log(`[capture] tcpdump=${resolvedPath('tcpdump')}`);
   }

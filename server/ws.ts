@@ -78,7 +78,7 @@ export function verifyClient(
   } catch {
     /* malformed origin → reject */
   }
-  if (!rejectedOrigins.has(origin)) {
+  if (rejectedOrigins.size < 100 && !rejectedOrigins.has(origin)) {
     rejectedOrigins.add(origin);
     console.warn(`[security] rejected WS connection from origin ${origin}`);
   }

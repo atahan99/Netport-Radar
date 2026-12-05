@@ -2,6 +2,9 @@
 
 // taxi: waiting for DNS (max 2s), at home airport · cruise: data flowing along
 // the arc · hold: idle >5s near destination · descent: FIN/RST · landed: closed.
+// Shared by the server (bind) and the client (connect).
+export const WS_PORT = 8090;
+
 export const FLIGHT_PHASES = ['taxi', 'cruise', 'hold', 'descent', 'landed'] as const;
 export type FlightPhase = (typeof FLIGHT_PHASES)[number];
 

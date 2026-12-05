@@ -3,7 +3,7 @@
 
 import { randomBytes } from 'crypto';
 
-export const WS_PORT = 8090;
+export { WS_PORT } from '../src/types';
 export const HTTP_PORT = 8080;
 
 // Bind address for both the WS (flight stream + control) and the static HTTP

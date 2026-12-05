@@ -174,6 +174,19 @@ describe('livery precedence', () => {
   });
 });
 
+describe('per-packet process (Wireshark 5 --process-info)', () => {
+  it('uses the packet\'s process over lsof', async () => {
+    mockLookup.mockReturnValue({ process: 'brave', processRaw: 'Brave', pid: 99 });
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ host: 'a.com', pid: 4242, procName: 'curl' }));
+    await vi.advanceTimersByTimeAsync(2500);
+    const f = opened(events)!.flight;
+    expect(f.processRaw).toBe('curl');
+    expect(f.pid).toBe(4242);
+    tracker.stop();
+  });
+});
+
 describe('late aircraft upgrade', () => {
   it('emits an updated patch when volume crosses the cargo threshold', async () => {
     const { events, tracker } = setup();

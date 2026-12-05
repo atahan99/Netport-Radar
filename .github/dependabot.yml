@@ -11,7 +11,7 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
     ignore:
-      # Majors that were evaluated and deliberately held (see PR #18).
+      # Held after evaluation (see PR #18). three is 0.x, so its minors are breaking.
       - dependency-name: three
         update-types: [version-update:semver-minor]
       - dependency-name: typescript
