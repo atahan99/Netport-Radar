@@ -210,13 +210,13 @@ export default function MetricsStrip() {
   return (
     <>
     <div className="flex max-w-full flex-col items-end gap-1">
-    <div ref={stripRef} className="hud-panel flex h-10 max-w-full flex-nowrap items-center justify-start gap-x-3 overflow-x-auto rounded-xl border border-zinc-800 bg-black/85 px-3 font-mono text-[11px] text-zinc-300 backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <div className="flex shrink-0 items-center gap-1.5">
+    <div ref={stripRef} className="hud-panel flex h-10 max-w-full flex-nowrap items-center justify-start gap-x-3 overflow-x-auto max-lg:h-auto max-lg:flex-wrap max-lg:justify-end max-lg:gap-y-1 max-lg:py-1.5 rounded-xl border border-zinc-800 bg-black/85 px-3 font-mono text-[11px] text-zinc-300 backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex shrink-0 items-center gap-1.5 max-[640px]:hidden">
         <span className="text-emerald-400">↓</span>
         <canvas ref={inCanvas} width={40} height={16} className="block h-4 w-10 shrink-0 opacity-90" />
         <span className="w-[58px] shrink-0 text-zinc-400">{fmtRate(rates.down)}</span>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1.5 max-[640px]:hidden">
         <span className="text-blue-400">↑</span>
         <canvas ref={outCanvas} width={40} height={16} className="block h-4 w-10 shrink-0 opacity-90" />
         <span className="w-[58px] shrink-0 text-zinc-400">{fmtRate(rates.up)}</span>
@@ -227,7 +227,7 @@ export default function MetricsStrip() {
         {offScreenCount > 0 && <span className="text-zinc-500"> (+{offScreenCount} off-screen)</span>}
       </div>
 
-      <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">DPI: {dpi}</span>
+      <span className="shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300 max-[640px]:hidden">DPI: {dpi}</span>
 
       {/* Demo mode has no capture interface to pick. */}
       {!demo && (
@@ -251,7 +251,7 @@ export default function MetricsStrip() {
       )}
 
       <Select value={theme} onValueChange={(v) => setTheme(v as ThemeName)}>
-        <SelectTrigger className="h-7 w-[96px] shrink-0" aria-label="Color theme">
+        <SelectTrigger className="h-7 w-[108px] shrink-0" aria-label="Color theme">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

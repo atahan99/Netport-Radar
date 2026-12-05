@@ -2,7 +2,7 @@
 
 A read-only network monitor that draws every connection on your machine as a
 flight: each TCP/UDP/ICMP flow takes off from your computer toward the remote
-IP's country, on a 2D map or a 3D globe. Capture and deep packet inspection run
+IP's country, on a 2D map or a 3D globe. Capture and protocol dissection run
 locally and never block, inject or modify traffic.
 
 Capture needs root. The parts that face the network (the WebSocket and HTTP
@@ -10,6 +10,9 @@ servers, the protocol dissectors) don't, and this project is built around
 keeping them apart.
 
 ![Demo: live flights on the 2D map, selecting a flight, then the 3D globe](docs/demo.gif)
+
+To look around without Wireshark or root: `npm install && npm run dev:demo`
+(simulated flights).
 
 | 2D map | 3D globe |
 | --- | --- |
@@ -91,9 +94,11 @@ grouped update PRs.
 
 ## Quick start
 
-Install Wireshark for tshark and dumpcap (`brew install --cask wireshark`, or
-`apt install tshark`). Without it, tcpdump gives port-based protocol guessing
-instead of SNI and hostnames.
+You need Node 22 or newer, and Wireshark for tshark and dumpcap
+(`brew install --cask wireshark` or `brew install wireshark`, or
+`apt install tshark`). Wireshark 5.0 is recommended. 4.x works too. Without
+Wireshark, tcpdump gives port-based protocol guessing instead of SNI and
+hostnames. The startup log prints the tshark version it found.
 
 ```bash
 npm install
@@ -154,11 +159,16 @@ honored.
 | "No capture permission" banner | Run with sudo, or set up ChmodBPF / `setcap`. |
 | Server exits: "privilege drop failed" | Run `sudo` from your normal account, or set `NETPORT_NO_PRIVDROP=1`. |
 | "dist/ is owned by root" | `sudo chown -R "$USER" dist` |
+| `sudo: npm: command not found` (nvm, fnm) | `sudo "$(command -v npm)" run serve` |
+| Not sure capture permissions are right | `tshark -D` should list interfaces without sudo |
 
 ## Known limitations
 
-- Process names come from polling `lsof` by local port, so connections that
-  close before a poll stay unattributed, and UDP port reuse can mislabel a flow.
+- On macOS with Wireshark 5, each packet carries its process (`--process-info`),
+  so even very short connections are attributed. Otherwise process names come
+  from polling `lsof` by local port: connections that close before a poll stay
+  unattributed, and UDP port reuse can mislabel a flow. Per-packet attribution
+  on Linux and Windows hasn't been tested yet, so it stays off there.
 - IPv4 and IPv6 flows to the same server merge only once a hostname is known.
 - At most 4,000 flows are tracked at once. Under a scan or flood, new flows are
   dropped (with a notice) until older ones close, so memory stays bounded.
@@ -167,6 +177,11 @@ honored.
 - Under sudo, `dumpcap`/`tcpdump` are resolved from your `PATH` and run as root.
   The resolved paths are printed at startup; make sure they aren't writable by
   other users.
+- With `NETPORT_BIND` set to a LAN address, the page and the feed are plain
+  HTTP/WebSocket and the token travels in the URL. Use it on networks you trust,
+  or put a TLS proxy in front.
+- tshark parses untrusted traffic as your user, without a sandbox. A dissector
+  bug can't reach root, but it does run with your account's rights.
 
 ## Development
 

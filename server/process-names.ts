@@ -36,7 +36,7 @@ function runLsof(): Promise<string> {
     execFile(
       'lsof',
       ['-i', '-nP', '+c0', '-FpcPn'],
-      { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+      { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 10_000 }, // a hung lsof must not stall polling forever
       (error, stdout) => {
         if (!error) {
           resolve(stdout);

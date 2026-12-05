@@ -13,7 +13,9 @@ export default function ReconnectingOverlay() {
   return (
     <div
       className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/95 animate-fade-in"
-      role="alert"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="Reconnecting to the capture server"
     >
       <Loader2 className="h-8 w-8 animate-spin text-zinc-500" />
       <div className="text-center">
@@ -21,7 +23,7 @@ export default function ReconnectingOverlay() {
         <div className="font-mono text-xs text-zinc-500">Attempt {attempt} · retry 3s</div>
       </div>
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={() => liveReconnect.now()}>
+        <Button size="sm" variant="outline" autoFocus onClick={() => liveReconnect.now()}>
           Try now
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setReconnecting(false)}>

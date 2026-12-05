@@ -46,27 +46,15 @@ export function isMulticast(ip: string): boolean {
   return ip.toLowerCase().startsWith('ff');
 }
 
-// 6 hex chars (24-bit) + a uniqueness set so callsigns never collide within a
-// session — a collision would corrupt client marker/selection state.
+// 6 hex chars (24-bit). Multiplying by an odd constant is a bijection mod 2^24,
+// so callsigns never collide (a collision would corrupt client marker state).
+// shortcut: ids wrap after 2^24 flows per process, far beyond any session.
 let counter = 0;
-const usedCallsigns = new Set<string>();
 export function callsign(proto: string): string {
   const prefix = (proto.replace(/[^A-Za-z]/g, '').slice(0, 3) || 'NET').toUpperCase();
-  let cs: string;
-  do {
-    const hex = ((counter++ * 2654435761) >>> 0)
-      .toString(16)
-      .toUpperCase()
-      .padStart(6, '0')
-      .slice(-6);
-    cs = `${prefix}-${hex}`;
-  } while (usedCallsigns.has(cs));
-  usedCallsigns.add(cs);
-  return cs;
-}
-
-export function resetCallsigns(): void {
-  usedCallsigns.clear();
+  // Math.imul keeps the product exact; plain * loses low bits past ~3.4M flows.
+  const hex = (Math.imul(counter++, 2654435761) >>> 0).toString(16).toUpperCase().padStart(6, '0').slice(-6);
+  return `${prefix}-${hex}`;
 }
 
 export function flagEmoji(cc: string): string {

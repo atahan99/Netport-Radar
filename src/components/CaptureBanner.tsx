@@ -16,7 +16,7 @@ export default function CaptureBanner() {
     : 'border-amber-700/60 bg-amber-950/90 text-amber-200';
   return (
     <div
-      className={`pointer-events-auto whitespace-nowrap rounded-md border px-3 py-1.5 text-xs backdrop-blur-sm ${tone}`}
+      className={`pointer-events-auto max-w-[calc(100vw-2rem)] rounded-md border px-3 py-1.5 text-xs backdrop-blur-sm ${tone}`}
     >
       <span aria-hidden="true">⚠</span> {error.message}
     </div>
