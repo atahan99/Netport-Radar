@@ -99,7 +99,7 @@ process.on('message', (m: BrokerIn) => {
     startSupervisor();
     startProcessPolling((entries) => send({ t: 'proc', entries }));
   } else if (m.t === 'switch') {
-    if (!initialized || !IFACE_RE.test(m.iface)) return;
+    if (!initialized || typeof m.iface !== 'string' || !IFACE_RE.test(m.iface)) return;
     iface = m.iface;
     sup?.restart();
   } else if (m.t === 'boost') {

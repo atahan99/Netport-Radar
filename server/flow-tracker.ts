@@ -26,7 +26,6 @@ import {
   lanCity,
   hashIp,
   callsign,
-  resetCallsigns,
   flagEmoji,
   ipv6Prefix64,
   canonicalHost,
@@ -250,7 +249,6 @@ export class FlowTracker {
     this.flows.clear();
     this.byTuple.clear();
     this.byHost.clear();
-    resetCallsigns();
   }
 
   ingest(p: RawPacket): void {

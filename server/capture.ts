@@ -3,7 +3,7 @@
 // (port-based) → node-pcap (Windows last resort, stub). DPI runs locally —
 // nothing leaves the machine.
 
-import { spawn, execSync, type ChildProcess } from 'child_process';
+import { spawn, execSync, execFileSync, type ChildProcess } from 'child_process';
 import { existsSync } from 'fs';
 import { dirname, join } from 'path';
 import type { Readable } from 'stream';
@@ -80,7 +80,7 @@ let versionCache: string | null | undefined;
 export function tsharkVersionText(): string | null {
   if (versionCache !== undefined) return versionCache;
   try {
-    versionCache = execSync(`"${tsharkPath()}" --version`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    versionCache = execFileSync(tsharkPath(), ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     versionCache = null;
   }

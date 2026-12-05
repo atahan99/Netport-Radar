@@ -7,7 +7,6 @@ import {
   lanCity,
   flagEmoji,
   callsign,
-  resetCallsigns,
   ipv6Prefix64,
   canonicalHost,
 } from '../server/net-utils';
@@ -74,7 +73,6 @@ describe('flagEmoji', () => {
 
 describe('callsign', () => {
   it('10k generations: all unique, 6-hex, prefix from protocol', () => {
-    resetCallsigns();
     const seen = new Set<string>();
     for (let i = 0; i < 10_000; i++) {
       const cs = callsign('HTTPS');
