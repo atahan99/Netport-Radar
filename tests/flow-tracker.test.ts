@@ -404,6 +404,21 @@ describe('flow lookup (indexed findFlow)', () => {
     tracker.stop();
   });
 
+  it('a reconnect right after FIN (old flight not yet closed) gets its own named flight', async () => {
+    // Real order from tshark: conn A's FIN, then conn B's ClientHello in the same tick.
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 55570, host: 'example.com', length: 100 }));
+    tracker.ingest(pkt({ srcPort: 55570, tcpFin: true, length: 50 }));
+    tracker.ingest(pkt({ srcPort: 55573, host: 'example.com', length: 100 }));
+    tracker.ingest(pkt({ srcPort: 55573, length: 200 })); // no SNI on the rest of B
+    await vi.advanceTimersByTimeAsync(300);
+    const b = tracker.snapshot().find((f) => f.srcPort === 55573);
+    expect(b?.hostname).toBe('example.com');
+    expect(b?.bytesTotal).toBe(300);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(2);
+    tracker.stop();
+  });
+
   it('a reconnect to the same host from a new port while the old flight is closed gets its own named flight', async () => {
     const { events, tracker } = setup();
     tracker.ingest(pkt({ srcPort: 50000, dstIp: '93.184.216.34', host: 'example.com', length: 100 }));

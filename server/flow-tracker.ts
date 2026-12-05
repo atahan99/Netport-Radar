@@ -86,6 +86,7 @@ const PROCESS_MISS_WINDOW_MS = 5000;
 const BPS_BUCKET_COUNT = 12;
 const BPS_WINDOW_S = (BPS_BUCKET_COUNT * TICK_MS) / 1000;
 
+const isEnding = (f: Flow) => f.finRst || f.closedAt !== undefined;
 const EVICTIONS_PER_TICK = 50;
 
 export class FlowTracker {
@@ -154,14 +155,19 @@ export class FlowTracker {
 
     const key = this.flowKey(localIp, localPort, remoteIp, remotePort, proto, host);
     const direct = this.flows.get(key);
-    // A closed flow (kept CLOSED_TTL_MS) only swallows its own late packets; a
-    // new connection to the same host gets a fresh flow under that key.
-    if (direct && (!direct.closedAt || this.tupleKey(direct.flight) === tuple)) return { key, flow: direct };
+    // A flow that saw FIN/RST (or is closed) only takes its own late packets. A new
+    // connection to the same host gets its own flow on its tuple key — joining
+    // would land its SNI packet on a flight that is about to land.
+    if (direct && !(isEnding(direct) && this.tupleKey(direct.flight) !== tuple)) return { key, flow: direct };
+    if (direct) {
+      const own = this.flowKey(localIp, localPort, remoteIp, remotePort, proto);
+      return { key: own, flow: this.flows.get(own) };
+    }
 
     const h = canonicalHost(host, remoteIp);
     if (h) {
       const byHost = this.byHost.get(`${localIp}>host:${h}:${remotePort}:${proto}`);
-      if (byHost) return { key: byHost.storageKey, flow: byHost };
+      if (byHost && !isEnding(byHost)) return { key: byHost.storageKey, flow: byHost };
     }
     return { key, flow: undefined };
   }
@@ -214,8 +220,9 @@ export class FlowTracker {
     if (newKey === key) return;
 
     const existing = this.flows.get(newKey);
-    if (existing && existing !== flow && !existing.closedAt) {
-      this.absorbFlow(existing, flow, key);
+    if (existing && existing !== flow) {
+      // An ending flow keeps the host slot; this one stays on its tuple key.
+      if (!isEnding(existing)) this.absorbFlow(existing, flow, key);
       return;
     }
 
