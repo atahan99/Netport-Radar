@@ -24,6 +24,17 @@ const FIELD_CHECKS: Record<string, (v: unknown) => boolean> = {
   phase: isPhase,
   aircraftType: isType,
   liveryColor: isColor,
+  geoCheck: (v) => v === 'ok' || v === 'moved' || v === 'impossible',
+};
+// Optional fields the server adds after open; absent on the target until then.
+const OPTIONAL_PATCH_KEYS: Record<string, string> = {
+  rttMs: 'number',
+  geoCheck: 'string',
+  geoLat: 'number',
+  geoLng: 'number',
+  geoCity: 'string',
+  geoCountry: 'string',
+  noDns: 'boolean',
 };
 
 // Home airports are drawn at lat/lng; drop entries without finite coordinates.
@@ -82,6 +93,15 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
       return isStr(v.ndjson) ? (v as unknown as ServerMessage) : null;
     case 'error':
       return isStr(v.code) && isStr(v.message) ? (v as unknown as ServerMessage) : null;
+    case 'traceroute_result': {
+      if (!isStr(v.id) || !Array.isArray(v.hops)) return null;
+      const hops = v.hops.flatMap((h) =>
+        isObj(h) && isNum(h.n)
+          ? [{ n: h.n, ...(isStr(h.ip) ? { ip: h.ip.slice(0, 45) } : {}), ...(isNum(h.ms) ? { ms: h.ms } : {}) }]
+          : [],
+      );
+      return { type: 'traceroute_result', id: v.id, hops, ...(isStr(v.error) ? { error: v.error.slice(0, 200) } : {}) };
+    }
     default:
       return null;
   }
@@ -93,8 +113,10 @@ function applyPatch(lf: LiveFlight, patch: unknown): void {
   if (!isObj(patch)) return;
   const target = lf as unknown as Record<string, unknown>;
   for (const [k, val] of Object.entries(patch)) {
-    if (k === 'id' || !Object.hasOwn(target, k)) continue;
-    if (typeof val !== typeof target[k]) continue;
+    if (k === 'id') continue;
+    const want = Object.hasOwn(OPTIONAL_PATCH_KEYS, k) ? OPTIONAL_PATCH_KEYS[k] : Object.hasOwn(target, k) ? typeof target[k] : null;
+    if (want === null || typeof val !== want) continue;
+    if (typeof val === 'number' && !Number.isFinite(val)) continue;
     if (FIELD_CHECKS[k] && !FIELD_CHECKS[k](val)) continue;
     target[k] = val;
   }

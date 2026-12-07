@@ -213,7 +213,7 @@ export default function GlobeView() {
       const set = [...q.mainQueue, ...q.dnsQueue];
       let sig = `${selectedFlightId ?? ''}|${ft.trailStyle}|${ft.aggregate}|${homes.length}`;
       for (const f of set) {
-        sig += `|${f.id},${f.phase},${liveProgress(f).toFixed(3)},${f.liveryColor},${f.isLan ? 1 : 0},${f.country},${trailWidth(f.bytesPerSec, f.id === selectedFlightId)}`;
+        sig += `|${f.id},${f.phase},${liveProgress(f).toFixed(3)},${f.liveryColor},${f.isLan ? 1 : 0},${f.country},${trailWidth(f.bytesPerSec, f.id === selectedFlightId)},${f.dstLat},${f.dstLng},${f.geoCheck ?? ''}`;
       }
       if (sig !== lastSig) {
         lastSig = sig;
@@ -228,7 +228,7 @@ export default function GlobeView() {
         for (const f of set) {
           const e = m.get(f.country);
           if (e) e.count++;
-          else m.set(f.country, { country: f.country, lat: f.dstLat, lng: f.dstLng, count: 1 });
+          else m.set(f.country, { country: f.country, lat: f.dstLat, lng: f.dstLng, count: 1, unverified: f.geoCheck === 'impossible' });
         }
         setDestData([...m.values()]);
         setRouteData(ft.aggregate ? aggregateRoutes(set, homes) : []);

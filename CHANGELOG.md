@@ -2,6 +2,22 @@
 
 Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 
+## 0.5.0 (2026-12-07)
+
+### Added
+- Passive pin check (tshark backend). The TCP handshake round-trip time caps
+  how far away a server can be (about 100 km per ms). A GeoIP pin farther than
+  that stays where it is, with a dashed amber outline and an "est." label, and
+  the flight card says the location is unverified.
+- Airport codes in server names. CDNs name servers after the nearest airport
+  (`fra60.cloudfront.net`, `sof2.fbcdn.net`). If the reverse-DNS name or SNI
+  carries a code that fits the round-trip time, the pin moves to that airport.
+- "No DNS seen" badge for outbound connections to an IP that never appeared in
+  a DNS answer and had no TLS/HTTP host name.
+- On-demand traceroute from the flight card (macOS and Linux). The server looks
+  the IP up by flight id and runs `traceroute` without a shell, one at a time.
+  Its probe packets never show up as flights.
+
 ## 0.4.0 (2026-12-05)
 
 ### Added

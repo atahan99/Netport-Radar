@@ -2,6 +2,10 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Pin, PinOff, X } from 'lucide-react';
 import { useFlightsStore } from '@/store/flights';
 import { useFiltersStore } from '@/store/filters';
+import { useTracerouteStore, type Hop } from '@/store/traceroute';
+import { liveControl } from '@/lib/live';
+import { isWindows } from '@/lib/platform';
+import { Button } from '@/components/ui/button';
 import { useBackendStore } from '@/store/backend';
 import { mapRef, globeRef, flightCardRef } from '@/lib/view-refs';
 import { flightWorldPos } from '@/lib/flight-pos';
@@ -50,6 +54,58 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
+// Text (not color alone) so the verdict is readable without seeing the map.
+function geoCheckText(f: Flight): string {
+  if (!f.geoCheck || f.rttMs === undefined)
+    return f.protocol === 'TCP' ? 'Location not checked yet' : 'Location not checked (UDP/QUIC)';
+  const rtt = `RTT ${f.rttMs} ms`;
+  if (f.geoCheck === 'ok') return `✓ ${rtt} — location consistent`;
+  if (f.geoCheck === 'moved') {
+    const said = f.geoCity && f.geoCity !== 'Unknown' ? f.geoCity : f.geoCountry || 'elsewhere';
+    return `✓ ${rtt}. Server name points to ${f.city}; GeoIP said ${said}, which is too far.`;
+  }
+  const said = f.city && f.city !== 'Unknown' ? f.city : f.country;
+  return `⚠ ${rtt} → within ~${Math.round(f.rttMs * 100)} km. GeoIP said ${said || 'elsewhere'}; location unverified.`;
+}
+
+const TRACE_ERRORS: Record<string, string> = {
+  busy: 'Another traceroute is running',
+  unsupported: 'Traceroute is not supported on this system',
+  timeout: 'Traceroute timed out. Try again.',
+  'not found': 'This connection has closed',
+};
+
+const hopText = (h: Hop) => `${h.n} ${h.ip ?? '*'}${h.ip && h.ms !== undefined ? ` ${h.ms} ms` : ''}`;
+
+function Traceroute({ f }: { f: Flight }) {
+  const online = useBackendStore((s) => s.online);
+  const t = useTracerouteStore((s) => s.byId[f.id]);
+  if (!online || f.isLan || f.isIPv6 || isWindows()) return null;
+  const run = () => {
+    useTracerouteStore.getState().start(f.id);
+    liveControl.send({ type: 'traceroute', id: f.id });
+  };
+  return (
+    <div className="border-t border-zinc-800/80 px-3 py-1.5 text-[11px] text-zinc-400">
+      <Button variant="outline" size="sm" onClick={run} disabled={t?.running}>
+        {t?.running ? 'Tracing…' : t ? 'Traceroute again' : 'Traceroute'}
+      </Button>
+      {/* Server error text is free-form: rendered as React text, never HTML. */}
+      {t?.error && <div className="mt-1 text-zinc-500">{TRACE_ERRORS[t.error] ?? t.error}</div>}
+      {t?.hops && t.hops.length > 0 && (
+        <details className="mt-1" open>
+          <summary className="cursor-pointer text-zinc-500">{t.hops.length} hops</summary>
+          <ol className="font-mono text-[10px] tabular-nums text-zinc-300">
+            {t.hops.map((h) => (
+              <li key={h.n}>{hopText(h)}</li>
+            ))}
+          </ol>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function CardBody({
   f,
   home,
@@ -69,6 +125,8 @@ function CardBody({
   toggleCardAnchor: () => void;
   selectFlight: (id: string | null) => void;
 }) {
+  // Demo flights carry scripted RTT verdicts, so the row shows there too.
+  const tshark = useBackendStore((s) => s.backend?.capture === 'tshark') || import.meta.env.VITE_DEMO === '1';
   return (
     <>
       <div className="h-0.5 w-full" style={{ background: 'var(--theme-accent, #3b82f6)' }} />
@@ -134,6 +192,11 @@ function CardBody({
         <span className="font-mono text-[10px] tabular-nums text-zinc-400">{pct}%</span>
         <span className="text-[10px] text-zinc-500">{progressCaption(f.phase, f.direction)}</span>
       </div>
+      <div className="border-t border-zinc-800/80 px-3 py-1.5 text-[11px] text-zinc-400">
+        {!f.isLan && tshark && <div>{geoCheckText(f)}</div>}
+        {f.noDns && <div className="text-zinc-500">⚠ no DNS seen for this address</div>}
+      </div>
+      <Traceroute f={f} />
       <div className="grid grid-cols-4 gap-1 border-t border-zinc-800/80 px-3 py-2 text-center">
         <Stat label="Dur" value={fmtDur(f.durationMs)} />
         <Stat label="Speed" value={fmtRate(f.bytesPerSec)} />

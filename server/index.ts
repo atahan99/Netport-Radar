@@ -27,6 +27,7 @@ import {
   type Decoder,
 } from './capture';
 import { FlowTracker } from './flow-tracker';
+import { runTraceroute, tracerouteActive } from './traceroute';
 import { WsHub } from './ws';
 import { serveDist } from './static';
 import { resolvePrimaryHome, HOME_PROBE_HOSTS } from './home';
@@ -240,6 +241,7 @@ async function main(): Promise<void> {
     },
     onSourceIp: (ip) => sourceIpHits.set(ip, (sourceIpHits.get(ip) ?? 0) + 1),
     selfProbeIps,
+    tracerouteActive,
     onProcessMiss,
     onFlowLimit: () => {
       const now = Date.now();
@@ -398,10 +400,13 @@ async function main(): Promise<void> {
 
   // Control messages are cheap to send and expensive to serve (capture
   // restart + a geolocation request; a 200k-line export). One of each per 2s.
-  const lastControl = { export: 0, switch_iface: 0 };
+  const lastControl = { export: 0, switch_iface: 0, traceroute: 0 };
   ws.onClient = (msg, reply) => {
     const now = Date.now();
-    if (now - lastControl[msg.type] < 2000) return;
+    if (now - lastControl[msg.type] < 2000) {
+      if (msg.type === 'traceroute') reply({ type: 'traceroute_result', id: msg.id, hops: [], error: 'busy' });
+      return;
+    }
     lastControl[msg.type] = now;
     if (msg.type === 'export') {
       reply({ type: 'log', ndjson: exportNdjson() });
@@ -422,6 +427,13 @@ async function main(): Promise<void> {
       capture.switchTo(iface);
       publishHomes(); // re-derive the VPN flag for the new iface before init goes out
       ws.broadcastInit();
+    } else if (msg.type === 'traceroute') {
+      // The target comes from our own flow table, never from the wire.
+      const flight = tracker.getFlight(msg.id);
+      const { id } = msg;
+      if (!flight) return reply({ type: 'traceroute_result', id, hops: [], error: 'not found' });
+      if (flight.isLan) return reply({ type: 'traceroute_result', id, hops: [], error: 'unsupported' });
+      void runTraceroute(flight.dstIp).then((r) => reply({ type: 'traceroute_result', id, ...r }));
     }
   };
 

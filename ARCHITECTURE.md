@@ -17,6 +17,7 @@ the pieces fit together.
 - [Frontend](#frontend-src)
 - [Process attribution](#process-attribution)
 - [IPv4/IPv6 merging](#ipv4ipv6-merging)
+- [Pin check and traceroute](#pin-check-and-traceroute)
 - [Replay and diagnostics](#replay-and-diagnostics)
 - [Conventions](#conventions)
 
@@ -61,9 +62,14 @@ one process and `lsof` runs inline.
 | `capture-supervisor.ts` | Keeps one capture process alive: restart once, declare dead after a second death within 30 s, stop on permission errors |
 | `priv-broker.ts` | Root broker: raw capture, `lsof`, pcap stream to the parent |
 | `pcap-socket.ts` | Parent side of the pcap stream: Unix socket listener with the nonce check |
+| `broker-protocol.ts` | Checks the broker applies to messages from the parent |
 | `privdrop.ts` | Drop target from `SUDO_UID`/`SUDO_GID`, `setgid`/`setgroups`/`setuid`, fail-closed check |
 | `home.ts` | Public-IP geolocation for the home airport |
 | `flow-tracker.ts` | Packets to flows (hostname and /64 merging keys), phase machine, metrics, classification, snapshot |
+| `net-utils.ts` | Address helpers for the flow tracker (loopback, LAN, /64) |
+| `geo-check.ts` | Checks a GeoIP pin against the handshake round-trip time |
+| `airports.ts` | Airport and CDN city codes, read from server names |
+| `traceroute.ts` | On-demand `traceroute` to one flight's IP, one run at a time |
 | `process-names.ts` | `lsof -i -nP +c0 -FpcuPn` polling, `proto:port` to process and PID |
 | `ws.ts` | WsHub: batching, init and error replay, origin/token gate, inbound validation |
 | `static.ts` | Static file server for `dist/`, confined to that directory |
@@ -73,7 +79,7 @@ The phase machine: a new 5-tuple starts in `taxi` and waits up to 2 s for DNS,
 then emits `opened`. Data moves it to `cruise`; more than 5 s idle moves it to
 `hold`, and new data back to `cruise`. FIN or RST starts a 2 s `descent`, then
 `landed`, and the server drops the flow 30 s later (the client keeps it about
-60 s for the fade). A flow with no packets for 120 s is closed.
+60 s for the fade, at most the newest 500). A flow with no packets for 120 s is closed.
 
 ## Privilege separation
 
@@ -179,6 +185,27 @@ Once a hostname is known (SNI or reverse DNS), the flow key becomes
 one flight. Late resolution re-keys the flow and absorbs the duplicate, adding
 up the byte counters. Hostless IPv6 flows merge within their `/64`. Until a
 hostname resolves, a v4 and v6 pair shows as two flights.
+
+## Pin check and traceroute
+
+On the tshark backend, `capture.ts` reads `tcp.analysis.initial_rtt` from the
+handshake. `geo-check.ts` turns it into a distance limit (about 100 km per ms,
+plus 150 km, plus 500 km when home came from an IP lookup). A pin inside the
+limit is `ok`. A pin outside it stays where GeoIP put it and is marked
+`impossible`; the views draw it dashed with an "est." label. If the SNI or
+reverse-DNS name carries an airport code (`airports.ts`) inside the limit, the
+pin moves there and is marked `moved`. The flow tracker runs the check again
+when the SNI arrives or the PTR lookup resolves.
+
+`noDns` marks an outbound flow whose IP never appeared in a DNS answer and that
+shows no SNI or HTTP host within 5 s. It is off for the first 2 minutes after
+startup, while the tracker has not yet seen enough DNS traffic.
+
+A `traceroute` message carries only a flight id. The server looks the IP up in
+the flow table, checks it is IPv4, and runs `/usr/sbin/traceroute -n -q 1 -w 1
+-m 30` through `execFile` (no shell) with a 40 s timeout, one run at a time. The
+flow tracker drops the probes and their ICMP replies so they never become
+flights. The button is hidden on Windows and in demo mode.
 
 ## Replay and diagnostics
 

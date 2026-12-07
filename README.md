@@ -9,7 +9,7 @@ Capture needs root. The parts that face the network (the WebSocket and HTTP
 servers, the protocol dissectors) don't, and this project is built around
 keeping them apart.
 
-![Demo: live flights on the 2D map, selecting a flight, then the 3D globe](docs/demo.gif)
+![Demo: live flights on the 2D map, selecting a CloudFront flight whose server name places it in Frankfurt, then the 3D globe](docs/demo.gif)
 
 To look around without Wireshark or root: `npm install && npm run dev:demo`
 (simulated flights).
@@ -20,11 +20,35 @@ To look around without Wireshark or root: `npm install && npm run dev:demo`
 
 | Flight card | Filters |
 | --- | --- |
-| ![Flight card detail](docs/screenshot-flight-card.png) | ![Filter drawer](docs/screenshot-filters.png) |
+| ![Flight card with the location check: the round-trip time rules out GeoIP's San Francisco, so the pin is drawn dashed as an estimate](docs/screenshot-flight-card.png) | ![Filter drawer](docs/screenshot-filters.png) |
 
 | Grouped view, Night theme | Log tab and country summary |
 | --- | --- |
 | ![Grouped view: one arc per destination country on the Night globe](docs/screenshot-grouped-night.png) | ![Log tab with full connection detail and the US country summary](docs/screenshot-log-country.png) |
+
+## Features
+
+- 2D map (MapLibre) and 3D globe (three.js) views, eight themes. Night shows the globe's city lights.
+- Grouped view: one arc per destination country instead of a plane per connection.
+- Departures/Arrivals boards, a Log tab with every connection, and a session panel with running totals and a country summary.
+- Filters for protocol family, LAN, IPv6, DNS traffic, direction and country, plus search.
+- Per-process attribution. With Wireshark 5 on macOS each packet carries its process (`--process-info`); otherwise `lsof` is polled.
+- SNI, HTTP host and reverse-DNS names, GeoIP placement, and optional MaxMind ASN and city data.
+- Pin check: the TCP handshake time rules out impossible GeoIP pins, and CDN airport codes in server names (`fra60`, `sof2`) move the pin to the right city.
+- "No DNS seen" badge for outbound connections to an IP that no DNS answer mentioned and that sent no host name.
+- On-demand traceroute from the flight card (macOS and Linux).
+- Root only for capture: a privilege-separated broker, with tcpdump as a fallback backend.
+- Session log and diagnostics export, replay of recorded sessions, and a demo mode.
+- Keyboard and screen-reader support, and `prefers-reduced-motion`.
+
+## Tech stack
+
+| Part | Built with |
+| --- | --- |
+| Capture | Wireshark 5 (`tshark`, `dumpcap`) or 4.x, `tcpdump` fallback, `lsof`, `traceroute` |
+| Server | Node.js 22+ and TypeScript 6 run with tsx, `ws`, `lru-cache`, `geoip-lite`, `maxmind` |
+| Frontend | React 19, Vite 8, Zustand 5, MapLibre GL 6, three.js 0.187 with react-globe.gl, Tailwind CSS 4, Radix UI, lucide-react |
+| Tests and CI | Vitest 5 with happy-dom and Testing Library, Playwright, ESLint 10, GitHub Actions, CodeQL, Dependabot |
 
 ## Security design
 
@@ -75,7 +99,8 @@ to your user before it parses anything.
   origins, so a website you visit can't read the feed.
 - `NETPORT_BIND=0.0.0.0` opens the dashboard to your LAN and requires a per-boot
   token on every WebSocket connection.
-- Inbound frames are capped at 4 KB and must match one of two message shapes.
+- Inbound frames are capped at 4 KB and must match one of three message shapes
+  (export, interface switch, traceroute).
   The static server answers 404 for any path outside `dist/`.
 
 ### What leaves the machine
@@ -83,7 +108,8 @@ to your user before it parses anything.
 - One geolocation lookup of your public IP per session over HTTPS (`ipapi.co`,
   falling back to `api.ipify.org` with the local GeoIP database). Set
   `NETPORT_HOME_LAT`/`NETPORT_HOME_LNG` to skip it.
-- Reverse DNS lookups for remote IPs with no SNI or HTTP host.
+- Reverse DNS lookups for remote IPs (the name can place a CDN server at its airport).
+- Traceroute probes, only when you click Traceroute on a flight card.
 - Map tiles from CARTO, and Esri imagery for the Satellite theme.
 
 Session logs stay in memory unless you set `NETPORT_SESSION_LOG=<dir>`.
@@ -151,6 +177,16 @@ turn the panel into that country's summary. The toolbar also has eight themes
 work with the keyboard and screen readers, and `prefers-reduced-motion` is
 honored.
 
+GeoIP is often wrong for CDN and cloud servers, so on the tshark backend the
+radar checks each TCP pin against the handshake's round-trip time (about 100 km
+per ms at most). A pin that is too far stays where GeoIP put it, drawn dashed
+with an "est." label, and its card says the location is unverified. If the
+server's reverse-DNS name carries an airport code (`fra60.cloudfront.net`,
+`sof2.fbcdn.net`) that fits the round-trip time, the pin moves to that airport.
+The card also flags connections to an address that never appeared in a DNS
+answer, and its Traceroute button shows the hops to that server (macOS and
+Linux).
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -171,6 +207,9 @@ honored.
   unattributed, and UDP port reuse can mislabel a flow. Per-packet attribution
   on Linux and Windows hasn't been tested yet, so it stays off there.
 - IPv4 and IPv6 flows to the same server merge only once a hostname is known.
+- The location check only covers TCP on the tshark backend. Transparent proxies
+  and satellite or cellular accelerators answer the handshake locally, which can
+  make a correct pin look impossible.
 - On a shared machine, other local accounts can also connect to the loopback
   WebSocket and read the feed. The origin check stops websites, not local users.
 - Under sudo, `dumpcap`/`tcpdump` are resolved from your `PATH` and run as root.
@@ -185,8 +224,9 @@ honored.
 - At most 4,000 flows are tracked at once, so memory stays bounded. When the
   table is full, a new flow evicts the most idle one (a limited number per tick,
   with a notice). Outbound flows get four times the budget of inbound ones: they
-  are usually this machine's own traffic, while a LAN host could spoof inbound. A sustained flood therefore replaces real flights with flood
-  flights instead of hiding new connections.
+  are usually this machine's own traffic, while a LAN host could spoof inbound.
+  A sustained flood replaces real flights with flood flights instead of hiding
+  new connections.
 - tshark parses untrusted traffic as your user, without a sandbox. A dissector
   bug can't reach root, but it does run with your account's rights.
 

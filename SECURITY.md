@@ -16,6 +16,7 @@ Only the latest release and `main` get fixes.
 - The pcap socket handoff (`server/pcap-socket.ts`).
 - The WebSocket gate (origin check on loopback, token beyond it) and the static
   file server (`server/ws.ts`, `server/static.ts`).
+- The traceroute runner (`server/traceroute.ts`), which a browser can trigger.
 - Anything that lets captured traffic or a web page reach root, files outside
   `dist/`, or the live feed without the token.
 

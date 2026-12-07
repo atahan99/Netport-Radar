@@ -7,8 +7,9 @@ const LOCAL = new Set(['192.168.1.5', '2001:db8::1']);
 // 0 ip.src · 1 ip.dst · 2 ipv6.src · 3 ipv6.dst · 4 tcp.srcport · 5 tcp.dstport
 // 6 udp.srcport · 7 udp.dstport · 8 frame.protocols · 9 frame.len
 // 10 tls SNI · 11 dns.qry.name · 12 http.host · 13 tcp.flags.fin · 14 tcp.flags.reset
-// 15 frame.process.pid · 16 frame.process.name (Wireshark 5 only)
-function line(f: Record<number, string>, n = 15): string {
+// 15 tcp.analysis.initial_rtt (s) · 16 dns.a · 17 dns.aaaa
+// 18 frame.process.pid · 19 frame.process.name (Wireshark 5 only)
+function line(f: Record<number, string>, n = 18): string {
   return Array.from({ length: n }, (_, i) => f[i] ?? '').join('\t');
 }
 
@@ -76,12 +77,32 @@ describe('parseTsharkLine', () => {
 
   it('reads per-packet process fields when present', () => {
     const base = { 0: '192.168.1.5', 1: '1.2.3.4', 4: '5', 5: '443', 8: 'eth:ip:tcp' };
-    const p = parseTsharkLine(line({ ...base, 15: '1425', 16: 'Google Chrome Helper' }, 17), LOCAL);
+    const p = parseTsharkLine(line({ ...base, 18: '1425', 19: 'Google Chrome Helper' }, 20), LOCAL);
     expect(p!.pid).toBe(1425);
     expect(p!.procName).toBe('Google Chrome Helper');
     const old = parseTsharkLine(line(base), LOCAL); // 4.x field set
     expect(old!.pid).toBeUndefined();
     expect(old!.procName).toBeUndefined();
+  });
+
+  it('parses handshake RTT seconds to ms; non-numeric is undefined', () => {
+    const base = { 0: '192.168.1.5', 1: '1.2.3.4', 4: '5', 5: '443', 8: 'eth:ip:tcp' };
+    expect(parseTsharkLine(line({ ...base, 15: '0.038' }), LOCAL)!.rttMs).toBe(38);
+    expect(parseTsharkLine(line(base), LOCAL)!.rttMs).toBeUndefined();
+    expect(parseTsharkLine(line({ ...base, 15: 'x' }), LOCAL)!.rttMs).toBeUndefined();
+  });
+
+  it('collects dns.a and dns.aaaa answers', () => {
+    const base = { 0: '8.8.8.8', 1: '192.168.1.5', 6: '53', 7: '5000', 8: 'eth:ip:udp:dns' };
+    const p = parseTsharkLine(line({ ...base, 16: '1.2.3.4,5.6.7.8', 17: '2001:db8::1' }), LOCAL);
+    expect(p!.dnsAnswers).toEqual(['1.2.3.4', '5.6.7.8', '2001:db8::1']);
+    expect(parseTsharkLine(line(base), LOCAL)!.dnsAnswers).toBeUndefined();
+  });
+
+  it('takes the first value of aggregated columns (ICMP inner header)', () => {
+    const p = parseTsharkLine(line({ 0: '10.0.0.1,8.8.8.8', 1: '8.8.4.4,10.0.0.1', 8: 'eth:ip:icmp:ip:udp' }), LOCAL);
+    expect(p!.srcIp).toBe('10.0.0.1');
+    expect(p!.dstIp).toBe('8.8.4.4');
   });
 
   it('returns null for empty / header-less lines and never throws on garbage', () => {

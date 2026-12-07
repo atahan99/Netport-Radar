@@ -3,11 +3,13 @@
 // phase machine, and emits FlightEvents. Server owns phase + metrics; the
 // client animates arcProgress.
 
+import { LRUCache } from 'lru-cache';
 import type { Flight, FlightEvent, FlightPhase, HomeAirport } from '../src/types';
 import { classify } from '../src/lib/classify';
 import { liveryColor, normalizeProcess } from '../src/lib/livery';
 import { geoLookup, resolveHostname, type RawPacket } from './capture';
 import { lookupProcess } from './process-names';
+import { checkPin, type PinCheck } from './geo-check';
 import {
   DNS_HOLD_MS,
   HOLD_IDLE_MS,
@@ -63,6 +65,10 @@ interface Flow {
   lastEmitAt: number;
   bpsBuckets: number[]; // rolling 3s window — ring of TICK_MS byte buckets
   bpsBucket: number; // absolute index of the newest bucket (floor(t / TICK_MS))
+  geoChecked: boolean; // first finite rttMs already spent on the pin check
+  ptrName?: string; // reverse DNS, kept even when SNI names the flight: CDN PTRs carry airport codes
+  noDnsDecided: boolean;
+  pin: { lat: number; lng: number; city: string; confidence: 'city' | 'country' | 'none' };
 }
 
 export interface FlowTrackerOpts {
@@ -70,6 +76,7 @@ export interface FlowTrackerOpts {
   onEvent: (e: FlightEvent) => void;
   onSourceIp: (ip: string) => void; // feed home-airport detection
   selfProbeIps?: Set<string>; // geo-lookup provider IPs — never become flights
+  tracerouteActive?: () => { ip: string } | null; // a running traceroute's packets never become flights
   // A young flow is still unattributed — ask the lsof poller to hurry up
   // (adaptive cadence). Debounced downstream; safe to call every tick.
   onProcessMiss?: () => void;
@@ -86,6 +93,11 @@ const PROCESS_MISS_WINDOW_MS = 5000;
 const BPS_BUCKET_COUNT = 12;
 const BPS_WINDOW_S = (BPS_BUCKET_COUNT * TICK_MS) / 1000;
 
+// noDns: a flow with no DNS answer and no SNI/Host is suspicious, but only
+// once we have watched DNS long enough to know what it looked like.
+const STARTUP_GRACE_MS = 120_000;
+const NO_DNS_DELAY_MS = 5_000;
+
 const isEnding = (f: Flow) => f.finRst || f.closedAt !== undefined;
 const EVICTIONS_PER_TICK = 50;
 
@@ -98,6 +110,8 @@ export class FlowTracker {
   private byTuple = new Map<string, Flow>(); // literal 5-tuple of flow.flight
   private byHost = new Map<string, Flow>(); // host-form storage key (flowKey with host)
   private timer: ReturnType<typeof setInterval>;
+  private dnsIps = new LRUCache<string, true>({ max: 5000, ttl: 30 * 60_000 });
+  private startedAt = Date.now();
 
   constructor(private opts: FlowTrackerOpts) {
     this.timer = setInterval(() => this.tick(), TICK_MS);
@@ -247,13 +261,23 @@ export class FlowTracker {
     return out;
   }
 
+  // An open flight the client knows about (control messages reference it by id).
+  getFlight(id: string): Flight | undefined {
+    for (const flow of this.flows.values()) {
+      if (flow.flight.id === id && flow.opened && flow.closedAt === undefined) return flow.flight;
+    }
+    return undefined;
+  }
+
   clear(): void {
     this.flows.clear();
     this.byTuple.clear();
     this.byHost.clear();
+    this.startedAt = Date.now();
   }
 
   ingest(p: RawPacket): void {
+    for (const ip of p.dnsAnswers ?? []) this.dnsIps.set(ip, true);
     // never shown/logged: loopback + multicast/broadcast (local discovery chatter)
     if (isLoopback(p.srcIp) || isLoopback(p.dstIp) || isMulticast(p.dstIp)) return;
     // self-noise: reverse-DNS (ours + the OS's) shouldn't appear as DNS flights
@@ -266,6 +290,12 @@ export class FlowTracker {
     const remotePort = out ? p.dstPort : p.srcPort;
     // the one geo-lookup we make at boot shouldn't show up as a flight
     if (this.opts.selfProbeIps?.has(remoteIp)) return;
+    const trace = this.opts.tracerouteActive?.();
+    if (trace) {
+      // traceroute: UDP probes to the target on 33434+, answered by ICMP time-exceeded/port-unreachable
+      if (out && p.protocol === 'UDP' && remoteIp === trace.ip && p.dstPort >= 33434 && p.dstPort <= 33534) return;
+      if (!out && p.protocol === 'ICMP') return;
+    }
     const host = p.host;
 
     if (out) this.opts.onSourceIp(localIp);
@@ -318,9 +348,53 @@ export class FlowTracker {
       if (flow.opened) this.opts.onEvent({ event: 'hostname', id: f.id, hostname: p.host, sni: p.host });
       this.maybeReclassifyDoH(flow);
       this.tryRekeyByHostname(flow, key);
+      this.recheckGeo(flow);
     }
+    if (p.rttMs !== undefined && !flow.geoChecked) this.checkGeo(flow, p.rttMs);
     // data resumes → back to cruise
     if (flow.opened && f.phase === 'hold') this.setPhase(flow, 'cruise');
+  }
+
+  // One-shot: compare the GeoIP pin with the handshake RTT. A flow that can't
+  // be judged (fallback home, no pin) spends the check and stays silent; LAN flows return before it is spent.
+  private checkGeo(flow: Flow, rttMs: number): void {
+    const f = flow.flight;
+    if (f.isLan || !Number.isFinite(rttMs) || rttMs <= 0) return;
+    flow.geoChecked = true;
+    const home = this.resolveHome(f.srcIp);
+    if (!home) return;
+    const res = checkPin({ lat: home.lat, lng: home.lng, source: home.source ?? 'lookup' }, flow.pin, rttMs, flow.ptrName, f.sni);
+    if (!res) return;
+    f.rttMs = Math.round(rttMs * 10) / 10;
+    this.applyGeo(flow, res, { rttMs: f.rttMs });
+  }
+
+  // A host name that arrives after an 'impossible' verdict may name the airport.
+  private recheckGeo(flow: Flow): void {
+    const f = flow.flight;
+    if (f.geoCheck !== 'impossible' || f.rttMs === undefined) return;
+    const home = this.resolveHome(f.srcIp);
+    if (!home) return;
+    const res = checkPin({ lat: home.lat, lng: home.lng, source: home.source ?? 'lookup' }, flow.pin, f.rttMs, flow.ptrName, f.sni);
+    if (res?.geoCheck === 'moved') this.applyGeo(flow, res, {});
+  }
+
+  private applyGeo(flow: Flow, res: PinCheck, patch: Partial<Flight>): void {
+    const f = flow.flight;
+    f.geoCheck = patch.geoCheck = res.geoCheck;
+    if (res.airport) {
+      patch.geoLat = f.geoLat = flow.pin.lat;
+      patch.geoLng = f.geoLng = flow.pin.lng;
+      patch.geoCity = f.geoCity = flow.pin.city;
+      patch.geoCountry = f.geoCountry = f.country;
+      patch.dstLat = f.dstLat = res.lat;
+      patch.dstLng = f.dstLng = res.lng;
+      patch.city = f.city = res.airport.city;
+      patch.country = f.country = res.airport.country;
+      patch.countryFlag = f.countryFlag = flagEmoji(res.airport.country);
+      patch.geoConfidence = f.geoConfidence = 'city'; // an airport is a city, not a country guess
+    }
+    if (flow.opened) this.opts.onEvent({ event: 'updated', id: f.id, patch });
   }
 
   // Victim: the oldest flow the client can't see (closed or never opened —
@@ -436,9 +510,12 @@ export class FlowTracker {
       this.ptrInflight++;
       void resolveHostname(remoteIp).then((name) => {
         this.ptrInflight--;
-        const flow = this.flows.get(flowKey);
-        // The key may now hold another flow (IPv6 /64 keys): check it's still this IP.
-        if (!flow || flow.closedAt || flow.hostnameResolved || flow.flight.dstIp !== remoteIp || name === remoteIp) return;
+        // By reference: SNI may have re-keyed this flow under its hostname by now,
+        // and the old key may hold another flow (IPv6 /64 keys).
+        if (name === remoteIp || this.flows.get(flow.storageKey) !== flow) return;
+        flow.ptrName = name;
+        this.recheckGeo(flow); // short flows close before PTR answers; they are still on the map, landing
+        if (flow.closedAt || flow.hostnameResolved) return;
         flow.flight.hostname = name;
         flow.hostnameResolved = true;
         // Process livery (brand color) wins; only hash the hostname when the
@@ -446,7 +523,7 @@ export class FlowTracker {
         if (!flow.processResolved) flow.flight.liveryColor = liveryColor(name);
         if (flow.opened) this.opts.onEvent({ event: 'hostname', id: flow.flight.id, hostname: name });
         this.maybeReclassifyDoH(flow);
-        this.tryRekeyByHostname(flow, flowKey);
+        this.tryRekeyByHostname(flow, flow.storageKey);
       });
     }
 
@@ -467,6 +544,9 @@ export class FlowTracker {
       lastEmitAt: 0,
       bpsBuckets: new Array<number>(BPS_BUCKET_COUNT).fill(0),
       bpsBucket: Math.floor(now / TICK_MS),
+      geoChecked: false,
+      noDnsDecided: false,
+      pin: { lat: dstLat, lng: dstLng, city, confidence: geoConfidence },
     };
     this.resolveProcess(flow);
     return flow;
@@ -575,6 +655,20 @@ export class FlowTracker {
           this.opts.onEvent({ event: 'opened', flight: { ...f } });
         }
         continue;
+      }
+
+      // noDns: decided once — at first SNI/Host, or NO_DNS_DELAY_MS after open
+      if (!flow.noDnsDecided) {
+        if (flow.launchAt < this.startedAt + STARTUP_GRACE_MS) flow.noDnsDecided = true;
+        else if (f.isLan || f.direction !== 'outbound' || f.dstPort === 53 || f.dstPort === 853) flow.noDnsDecided = true;
+        else if (f.sni || now - flow.launchAt >= NO_DNS_DELAY_MS) {
+          flow.noDnsDecided = true;
+          // no answers seen at all = tcpdump backend or all-DoH: nothing to judge by
+          if (!f.sni && this.dnsIps.size > 0 && !this.dnsIps.has(f.dstIp)) {
+            f.noDns = true;
+            this.opts.onEvent({ event: 'updated', id: f.id, patch: { noDns: true } });
+          }
+        }
       }
 
       // rolling 3s throughput

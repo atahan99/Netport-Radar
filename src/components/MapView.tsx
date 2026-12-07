@@ -26,7 +26,7 @@ import {
 } from '@/lib/map-markers';
 import { trailSegmentColor } from '@/lib/trail-color';
 import { mapRef } from '@/lib/view-refs';
-import { geoFlagLabel } from '@/lib/geo-display';
+import { geoFlagLabel, destPinLabel } from '@/lib/geo-display';
 import { placeChips, chipSize, type ChipBox } from '@/lib/chip-layout';
 import { trailWidth } from '@/lib/trail-width';
 import { aggregateRoutes } from '@/lib/routes';
@@ -180,7 +180,7 @@ export default function MapView() {
       // so skip the rebuild, setData calls, badge/chip/pin updates entirely.
       let sig = `${selectedFlightId ?? ''}|${filters.trailStyle}|${filters.aggregate}|${filters.theme}`;
       for (const f of rendered) {
-        sig += `|${f.id};${f.phase};${liveProgress(f).toFixed(3)};${f.liveryColor};${f.isLan ? 1 : 0};${Math.round(f.bytesPerSec / 1024)}`;
+        sig += `|${f.id};${f.phase};${liveProgress(f).toFixed(3)};${f.liveryColor};${f.isLan ? 1 : 0};${Math.round(f.bytesPerSec / 1024)};${f.dstLat},${f.dstLng};${f.geoCheck ?? ''}`;
       }
       const sigChanged = sig !== lastOverlaySig;
       if (!sigChanged && !mapMoved) return; // idle: no projection, no rebuild
@@ -339,7 +339,7 @@ export default function MapView() {
       // Destination pin for the selected flight (flag + place on a stem).
       const sel = selectedFlightId ? rendered.find((f) => f.id === selectedFlightId) : undefined;
       if (sel && !sel.isLan && sel.geoConfidence !== 'none') {
-        const text = `${sel.countryFlag} ${sel.city || sel.country}`.trim();
+        const text = destPinLabel(sel);
         if (!destPin) {
           const el = makeDestPinEl();
           const m = new maplibregl.Marker({ element: el, anchor: 'bottom' })
@@ -349,10 +349,12 @@ export default function MapView() {
         } else {
           destPin.m.setLngLat([sel.dstLng, sel.dstLat]);
         }
+        const unverified = sel.geoCheck === 'impossible';
         if (destPin.last !== text) {
           destPin.chip.textContent = text;
           destPin.last = text;
         }
+        destPin.chip.style.border = unverified ? '1.5px dashed #fbbf24' : '1px solid rgba(255,255,255,0.25)';
       } else if (destPin) {
         destPin.m.remove();
         destPin = null;

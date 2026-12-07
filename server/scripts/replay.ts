@@ -84,6 +84,7 @@ const DEFAULT_HOME: HomeAirport = {
   lng: Number(process.env.NETPORT_HOME_LNG ?? 28.97),
   ip: '',
   isVpn: false,
+  source: 'env',
 }
 
 const BACKEND: BackendInfo = {

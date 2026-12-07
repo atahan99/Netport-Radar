@@ -30,6 +30,7 @@ export async function resolvePrimaryHome(): Promise<HomeAirport> {
       lng,
       ip: '',
       isVpn: false,
+      source: 'env',
     };
   }
   if (NETPORT_HOME_LAT || NETPORT_HOME_LNG) {
@@ -46,6 +47,7 @@ export async function resolvePrimaryHome(): Promise<HomeAirport> {
         lng: j.longitude,
         ip: j.ip ?? '',
         isVpn: false,
+        source: 'lookup',
       };
     }
   } catch {
@@ -64,11 +66,12 @@ export async function resolvePrimaryHome(): Promise<HomeAirport> {
         lng: geo.lng,
         ip,
         isVpn: false,
+        source: 'lookup',
       };
     }
   } catch {
     /* offline */
   }
-  return { id: 'primary', label: 'Local', lat: 0, lng: 0, ip: '', isVpn: false };
+  return { id: 'primary', label: 'Local', lat: 0, lng: 0, ip: '', isVpn: false, source: 'fallback' };
 }
 

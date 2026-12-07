@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { geoFlagLabel, geoPlaceLabel, geoMarkerOpacity } from '../src/lib/geo-display';
+import { geoFlagLabel, geoPlaceLabel, geoMarkerOpacity, destPinLabel } from '../src/lib/geo-display';
 import { makeFlight } from './helpers';
 
 describe('geoFlagLabel', () => {
@@ -31,5 +31,17 @@ describe('geoMarkerOpacity', () => {
     expect(geoMarkerOpacity(makeFlight({ geoConfidence: 'city' }))).toBe(1);
     expect(geoMarkerOpacity(makeFlight({ geoConfidence: 'country' }))).toBe(0.85);
     expect(geoMarkerOpacity(makeFlight({ geoConfidence: 'none' }))).toBe(0.65);
+  });
+});
+
+describe('destPinLabel', () => {
+  const base = { countryFlag: '🇯🇵', country: 'JP', city: 'Tokyo' };
+  it('shows the city when verified or unchecked', () => {
+    expect(destPinLabel(makeFlight(base))).toBe('🇯🇵 Tokyo');
+    expect(destPinLabel(makeFlight({ ...base, geoCheck: 'ok' }))).toBe('🇯🇵 Tokyo');
+  });
+  it('shows est. for impossible pins and the airport city for moved ones', () => {
+    expect(destPinLabel(makeFlight({ ...base, geoCheck: 'moved' }))).toBe('🇯🇵 Tokyo');
+    expect(destPinLabel(makeFlight({ ...base, geoCheck: 'impossible' }))).toBe('🇯🇵 est.');
   });
 });

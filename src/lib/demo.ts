@@ -16,6 +16,7 @@ import { arcProgressLive, STORE_PUSH_MS } from '@/lib/anim';
 import { LANDED_TTL_MS } from '@/config';
 import { useConnectionStore } from '@/store/connection';
 import { liveryColor, normalizeProcess } from './livery';
+import { greatCircleKm } from './interpolate';
 
 export const DEMO_HOME_AIRPORTS: HomeAirport[] = [
   { id: 'primary', label: 'Istanbul, TR', lat: 41.01, lng: 28.97, ip: '78.162.41.9', isVpn: false },
@@ -60,7 +61,18 @@ interface ProcDef {
   asn: string;
   at: string[]; // plausible server cities (DESTINATIONS) — a host never jumps continents at random
   ip?: string; // fixed address for well-known anycast hosts
+  geo?: Partial<Pick<Flight, 'rttMs' | 'geoCheck' | 'geoCity' | 'geoCountry' | 'geoConfidence' | 'noDns'>>; // scripted pin-check verdict
 }
+
+// Always seeded first, so the pin check is on screen at load: a CDN pin GeoIP
+// put in the US that the server name places in Frankfurt, and a hard-coded IP
+// whose GeoIP city is too far for its round-trip time.
+const SCRIPTED: ProcDef[] = [
+  { process: 'chrome', proto: 'HTTPS', port: 443, aircraft: 'widebody', host: 'server-13-32-99-12.fra60.r.cloudfront.net', org: 'Amazon CloudFront', asn: 'AS16509', at: ['Frankfurt'], ip: '13.32.99.12',
+    geo: { rttMs: 24.6, geoCheck: 'moved', geoCity: 'Unknown', geoCountry: 'US', geoConfidence: 'city' } },
+  { process: 'curl', proto: 'HTTPS', port: 443, aircraft: 'widebody', host: '203.0.113.50', org: 'Example Hosting', asn: 'AS64500', at: ['San Francisco'], ip: '203.0.113.50',
+    geo: { rttMs: 18.2, geoCheck: 'impossible', noDns: true } },
+];
 
 // Covers all 10 aircraft types (incl. HTTP→narrowbody, ICMP→ambulance, SSH→stealth).
 const PROCESS_POOL: ProcDef[] = [
@@ -103,10 +115,10 @@ const hex4 = () =>
 const octet = () => 1 + Math.floor(Math.random() * 222);
 const randIp = () => `${octet()}.${octet()}.${octet()}.${octet()}`;
 
-function makeFlight(now: number, inbound: boolean): SimFlight {
-  const proc = pick(PROCESS_POOL);
+function makeFlight(now: number, inbound: boolean, scripted?: ProcDef): SimFlight {
+  const proc = scripted ?? pick(PROCESS_POOL);
   const dest = DEST_BY_CITY.get(pick(proc.at)) ?? DESTINATIONS[0];
-  const home = Math.random() < 0.3 ? DEMO_HOME_AIRPORTS[1] : DEMO_HOME_AIRPORTS[0];
+  const home = !scripted && Math.random() < 0.3 ? DEMO_HOME_AIRPORTS[1] : DEMO_HOME_AIRPORTS[0];
   const willHold = Math.random() < 0.5;
   const process = normalizeProcess(proc.process);
   const remoteIp = proc.ip ?? randIp();
@@ -158,10 +170,13 @@ function makeFlight(now: number, inbound: boolean): SimFlight {
     direction: inbound ? 'inbound' : 'outbound',
     isLan: false,
     startedAt: Date.now(),
+    // TCP has a handshake RTT; a real CDN is closer than the bound, so the pin checks out.
+    ...(protocol === 'TCP' && { rttMs: Math.round(greatCircleKm(home.lat, home.lng, dest.lat, dest.lng) / 60 + 4), geoCheck: 'ok' as const }),
+    ...proc.geo,
     // sim-only
     spawnAt: now,
     taxiMs: rand(500, 2000),
-    cruiseMs: rand(8000, 30000),
+    cruiseMs: scripted ? rand(50000, 70000) : rand(8000, 30000), // scripted ones stay up long enough to click
     holdMs: willHold ? rand(3000, 10000) : 0,
     descentMs: 2000,
     landedMs: 1400,
@@ -227,7 +242,7 @@ export function useDemoFlights(enabled = true): void {
     const t0 = performance.now();
     // Seed 10 flights already mid-flight so the map is populated on load.
     for (let i = 0; i < 10; i++) {
-      flights.push(makeFlight(t0 - rand(2000, 14000), Math.random() < 0.2));
+      flights.push(makeFlight(t0 - rand(2000, 14000), !SCRIPTED[i] && Math.random() < 0.2, SCRIPTED[i]));
     }
 
     let raf = 0;

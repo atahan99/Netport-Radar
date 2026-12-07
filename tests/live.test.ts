@@ -6,6 +6,7 @@ import { useLiveFlights, liveReconnect } from '../src/lib/live';
 import { useFlightsStore } from '../src/store/flights';
 import { useConnectionStore } from '../src/store/connection';
 import { makeFlight } from './helpers';
+import { flightEndpoints } from '../src/lib/arc';
 
 describe('LiveState', () => {
   it('init seeds from the snapshot and replaces stale flights', () => {
@@ -50,6 +51,27 @@ describe('LiveState', () => {
     expect(f.newField).toBeUndefined();
     expect(f.id).toBe('A');
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('applies new optional geo-check fields absent at open, and rejects bad ones', () => {
+    const s = new LiveState();
+    s.apply({ event: 'opened', flight: makeFlight({ id: 'A', dstLat: 1, dstLng: 2 }) }, 0);
+    s.apply(
+      {
+        event: 'updated',
+        id: 'A',
+        patch: { geoCheck: 'moved', geoLat: 35, geoLng: 139, geoCity: 'Tokyo', rttMs: 4, noDns: true, dstLat: 50, dstLng: 8 },
+      },
+      1,
+    );
+    const f = s.byId.get('A')!;
+    expect(f).toMatchObject({ geoCheck: 'moved', geoLat: 35, geoLng: 139, geoCity: 'Tokyo', rttMs: 4, noDns: true });
+    const ep = flightEndpoints({ id: 'primary', label: 'H', lat: 0, lng: 0, ip: '', isVpn: false } as never, f);
+    expect([ep.endLat, ep.endLng]).toEqual([50, 8]);
+    s.apply({ event: 'updated', id: 'A', patch: { geoCheck: 'bogus', rttMs: 'x', noDns: 1 } }, 2);
+    expect(f.geoCheck).toBe('moved');
+    expect(f.rttMs).toBe(4);
+    expect(f.noDns).toBe(true);
   });
 
   it('ignores malformed events and flights', () => {

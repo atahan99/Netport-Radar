@@ -14,6 +14,7 @@ export interface DestDot {
   lat: number;
   lng: number;
   count: number;
+  unverified?: boolean; // pin position is an RTT estimate or unconfirmed
 }
 
 // Trail entry: a flight, or the selected flight's remaining (estimated) route.
@@ -47,7 +48,7 @@ export const labelColor = (d: object) => homeRingColor((d as HomeAirport).isVpn)
 export const pointLat = (d: object) => (d as DestDot).lat;
 export const pointLng = (d: object) => (d as DestDot).lng;
 export const pointRadius = (d: object) => 0.18 + Math.min(0.35, (d as DestDot).count * 0.03);
-export const pointColor = () => 'rgba(255,255,255,0.55)';
+export const pointColor = (d: object) => ((d as DestDot).unverified ? 'rgba(255,255,255,0.25)' : 'rgba(255,255,255,0.55)');
 export const onPointClick = (d: object) =>
   useFiltersStore.getState().setIsolatedCountry((d as DestDot).country);
 

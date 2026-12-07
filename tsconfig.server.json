@@ -15,5 +15,5 @@
     "noFallthroughCasesInSwitch": true,
     "noEmit": true
   },
-  "include": ["server", "src/types.ts", "src/lib/classify.ts"]
+  "include": ["server", "src/types.ts", "src/lib/classify.ts", "src/lib/interpolate.ts"]
 }

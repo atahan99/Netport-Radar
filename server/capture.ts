@@ -36,6 +36,8 @@ export interface RawPacket {
   tcpRst?: boolean;
   pid?: number; // per-packet process (Wireshark 5 --process-info)
   procName?: string;
+  rttMs?: number; // TCP handshake RTT (tcp.analysis.initial_rtt, seconds → ms)
+  dnsAnswers?: string[]; // A/AAAA addresses in a DNS response
 }
 
 // ── tshark path: prefer PATH (Homebrew), fall back to the Wireshark.app binary ──
@@ -143,13 +145,16 @@ const TSHARK_FIELDS = [
   'http.host',
   'tcp.flags.fin',
   'tcp.flags.reset',
+  'tcp.analysis.initial_rtt',
+  'dns.a',
+  'dns.aaaa',
 ];
 // Appended only on Wireshark 5+: older tshark rejects unknown -e fields.
 const PROCESS_FIELDS = ['frame.process.pid', 'frame.process.name'];
 
 export function tsharkOutputArgs(processInfo: boolean): string[] {
   const fields = processInfo ? [...TSHARK_FIELDS, ...PROCESS_FIELDS] : TSHARK_FIELDS;
-  return ['-l', '-n', '-T', 'fields', '-E', 'separator=\t', '-E', 'occurrence=f', ...fields.flatMap((f) => ['-e', f])];
+  return ['-l', '-n', '-T', 'fields', '-E', 'separator=\t', '-E', 'occurrence=a', ...fields.flatMap((f) => ['-e', f])];
 }
 const TSHARK_ERR = /error|permission|denied|couldn't|failed/i;
 const TCPDUMP_ERR = /error|permission|denied/i;
@@ -236,7 +241,10 @@ const isSet = (v: string) => v === '1' || v === 'True';
 export function parseTsharkLine(line: string, localIps: Set<string>): RawPacket | null {
   if (!line) return null;
   const f = line.split('\t');
-  const at = (i: number) => f[i] ?? '';
+  // occurrence=a joins repeated values with ','; scalar columns take the first
+  // (ICMP errors carry an inner IP header), DNS answers take them all.
+  const all = (i: number) => (f[i] ?? '').split(',').filter(Boolean);
+  const at = (i: number) => all(i)[0] ?? '';
   const srcIp = at(0) || at(2);
   const dstIp = at(1) || at(3);
   if (!srcIp || !dstIp) return null;
@@ -250,7 +258,9 @@ export function parseTsharkLine(line: string, localIps: Set<string>): RawPacket 
   const httpHost = at(12);
 
   const { detectedProtocol, protocol } = detectFromFrameProtos(frameProtos, dstPort);
-  const pid = Number(at(15)) || undefined;
+  const pid = Number(at(18)) || undefined;
+  const rtt = parseFloat(at(15));
+  const answers = [...all(16), ...all(17)];
 
   return {
     srcIp,
@@ -266,7 +276,9 @@ export function parseTsharkLine(line: string, localIps: Set<string>): RawPacket 
     tcpFin: isSet(at(13)),
     tcpRst: isSet(at(14)),
     pid,
-    procName: pid ? at(16) || undefined : undefined,
+    procName: pid ? at(19) || undefined : undefined,
+    rttMs: Number.isFinite(rtt) ? rtt * 1000 : undefined,
+    dnsAnswers: answers.length ? answers : undefined,
   };
 }
 
@@ -529,6 +541,7 @@ export function detectHomeAirports(
       lng: rep.lng,
       ip: rep.ip,
       isVpn: i > 0,
+      source: 'lookup',
     };
   });
 }

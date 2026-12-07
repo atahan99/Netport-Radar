@@ -92,7 +92,12 @@ describe('WsHub inbound validation', () => {
       type: 'switch_iface',
       iface: 'en0',
     });
+    expect(parseClientMessage('{"type":"traceroute","id":"CHR-4F2A"}')).toEqual({ type: 'traceroute', id: 'CHR-4F2A' });
     for (const bad of [
+      '{"type":"traceroute"}',
+      '{"type":"traceroute","id":42}',
+      '{"type":"traceroute","id":""}',
+      `{"type":"traceroute","id":"${'a'.repeat(33)}"}`,
       'null',
       '[]',
       '{}',

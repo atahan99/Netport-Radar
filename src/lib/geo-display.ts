@@ -24,3 +24,9 @@ export function geoMarkerOpacity(f: GeoFields): number {
   if (f.geoConfidence === 'country') return 0.85
   return 1
 }
+
+// Destination pin chip: an impossible pin is GeoIP's guess, so no city. A moved pin is a real airport.
+export function destPinLabel(f: GeoFields & Pick<Flight, 'geoCheck'>): string {
+  const place = f.geoCheck === 'impossible' ? 'est.' : f.city || f.country
+  return `${f.countryFlag} ${place}`.trim()
+}

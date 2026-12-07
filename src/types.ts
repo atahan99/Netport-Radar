@@ -59,6 +59,8 @@ export type DetectedProtocol =
   | 'MQTT'
   | 'Unknown';
 
+export type HomeSource = 'env' | 'lookup' | 'fallback';
+
 export interface HomeAirport {
   id: string; // 'primary' | 'vpn-1' | 'vpn-2'
   label: string; // e.g. "Istanbul, TR"
@@ -66,6 +68,7 @@ export interface HomeAirport {
   lng: number;
   ip: string;
   isVpn: boolean;
+  source?: HomeSource;
 }
 
 export interface Flight {
@@ -96,6 +99,13 @@ export interface Flight {
   org: string;
   asn: string;
   hostname: string; // may be IP string before DNS resolves
+  rttMs?: number;
+  geoCheck?: 'ok' | 'moved' | 'impossible';
+  geoLat?: number;
+  geoLng?: number;
+  geoCity?: string;
+  geoCountry?: string; // GeoIP's country, kept when the pin moved to an airport
+  noDns?: boolean;
   sni?: string;
 
   // Classification
@@ -144,10 +154,12 @@ export type ServerMessage =
   | { type: 'home_update'; homeAirports: HomeAirport[] }
   | { type: 'reset' }
   | { type: 'log'; ndjson: string }
+  | { type: 'traceroute_result'; id: string; hops: { n: number; ip?: string; ms?: number }[]; error?: string }
   | { type: 'error'; code: string; message: string };
 
 // Client → server control: interface switching and log export.
 export type ClientMessage =
   | { type: 'switch_iface'; iface: string }
-  | { type: 'export' };
+  | { type: 'export' }
+  | { type: 'traceroute'; id: string };
 

@@ -24,6 +24,7 @@ export interface WsHubOpts {
 }
 
 const MAX_IFACE_LEN = 64;
+const MAX_FLIGHT_ID_LEN = 32;
 
 // Inbound frames are untrusted (any local process can connect in loopback mode).
 // Anything that isn't exactly a known ClientMessage is dropped.
@@ -44,6 +45,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     m.iface.length <= MAX_IFACE_LEN
   ) {
     return { type: 'switch_iface', iface: m.iface };
+  }
+  if (m.type === 'traceroute' && typeof m.id === 'string' && m.id.length > 0 && m.id.length <= MAX_FLIGHT_ID_LEN) {
+    return { type: 'traceroute', id: m.id };
   }
   return null;
 }

@@ -10,11 +10,12 @@ npm run test:e2e              # browser smoke test (demo mode, headless Chromium
 ```
 
 The unit tests cover the capture parsers (fixture strings, so CI needs no capture
-tools), the flow tracker's phase machine and snapshot, the capture supervisor,
+tools), the flow tracker's phase machine and snapshot, the pin check and airport codes,
+the traceroute output parser, the capture supervisor,
 the WebSocket hub's origin/token gate and inbound validation, the static
 server's path confinement, the pcap socket's nonce check, the `lsof` parser and
 retention, and the live client's reconnect and init handling against a fake
-WebSocket. The board, filter panel, filter chips and scene announcer have
+WebSocket. The board, flight card, filter panel, filter chips and scene announcer have
 component tests on happy-dom. The map and globe views, process wiring in
 `server/index.ts` and three.js mesh construction are checked live instead (below).
 
@@ -77,7 +78,16 @@ On macOS with Wireshark 5, the startup log shows `process-info=on`. Run
 `curl -s https://example.com >/dev/null` a few times: each short flight should
 show `curl`, which the `lsof` poll alone often misses. `tests/tshark-real.test.ts`
 runs the installed tshark with the production field list (it's skipped when
-tshark isn't installed; CI installs it).
+tshark isn't installed; CI installs it). Stop any running server first: the
+test checks for leftover `tshark -r /dev/stdin` processes and finds the server's.
+
+### Pin check and traceroute
+
+Open a few CDN-heavy sites (Instagram, Amazon). A flight whose server name
+carries an airport code (`sof2.fbcdn.net`, `fra60.cloudfront.net`) should sit
+at that airport, and its card should say the name points there. Pins the
+round-trip time rules out stay dashed with "est.". Click Traceroute on a card:
+hops should appear within 40 s, and no probe flights should show up on the map.
 
 ### Self-noise
 

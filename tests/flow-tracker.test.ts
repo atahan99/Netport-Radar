@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 
 // Keep reverse-DNS + process lookup off the network / OS so tests are hermetic.
 vi.mock('dns/promises', () => ({ reverse: vi.fn().mockRejectedValue(new Error('no dns')) }));
+vi.mock('../server/capture', async (orig) => ({
+  ...(await orig<typeof import('../server/capture')>()),
+  geoLookup: (ip: string) =>
+    ip === '8.8.8.8' || ip === '9.9.9.9'
+      ? { lat: 35.7, lng: 139.7, country: 'JP', city: 'Tokyo', org: 'X', asn: '1', confidence: 'city' }
+      : null,
+}));
 vi.mock('../server/process-names', () => ({
   lookupProcess: vi.fn(() => null),
   startProcessPolling: vi.fn(),
@@ -115,6 +122,35 @@ describe('ingest drops (never become flights)', () => {
     tracker.ingest(pkt({ dstIp: '9.9.9.9' }));
     await vi.advanceTimersByTimeAsync(3000);
     expect(events.filter((e) => e.event === 'opened')).toHaveLength(0);
+    tracker.stop();
+  });
+
+  it("drops a running traceroute's probes and the ICMP replies, and only those", async () => {
+    let active: { ip: string } | null = { ip: '8.8.8.8' };
+    const { events, tracker } = setup({ tracerouteActive: () => active });
+    tracker.ingest(pkt({ protocol: 'UDP', detectedProtocol: 'UDP', dstPort: 33440 }));
+    tracker.ingest(
+      pkt({ protocol: 'ICMP', detectedProtocol: 'ICMP', direction: 'inbound', srcIp: '10.0.0.1', dstIp: '192.168.1.5', srcPort: 0, dstPort: 0 }),
+    );
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(0);
+    tracker.ingest(pkt({ protocol: 'UDP', detectedProtocol: 'UDP', dstPort: 33440, dstIp: '1.1.1.1' })); // other target
+    active = null;
+    tracker.ingest(pkt({ protocol: 'UDP', detectedProtocol: 'UDP', dstPort: 33441 })); // run over
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(2);
+    tracker.stop();
+  });
+});
+
+describe('getFlight', () => {
+  it('returns an open flight by id, undefined otherwise', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt());
+    await vi.advanceTimersByTimeAsync(3000);
+    const id = opened(events)!.flight.id;
+    expect(tracker.getFlight(id)?.dstIp).toBe('8.8.8.8');
+    expect(tracker.getFlight('nope')).toBeUndefined();
     tracker.stop();
   });
 });
@@ -578,6 +614,182 @@ describe('resource bounds', () => {
     const flood = new Set(Array.from({ length: 300 }, (_, i) => udp(MAX_FLOWS + i).dstIp));
     const admitted = [...flowsOf(tracker).values()].filter((f) => flood.has(f.flight.dstIp)).length;
     expect(admitted).toBe(200 - 51); // 4x budget minus the 50 inbound + 1 outbound already spent
+    tracker.stop();
+  });
+});
+
+describe('passive pin check', () => {
+  const envHome = (over: Partial<HomeAirport> = {}): HomeAirport => ({ ...HOME, source: 'env', ...over });
+  const geoPatches = (events: FlightEvent[]) =>
+    events.filter((e) => e.event === 'updated' && 'geoCheck' in e.patch) as Extract<FlightEvent, { event: 'updated' }>[];
+  const openFlow = async (t: FlowTracker, over: Partial<RawPacket> = {}) => {
+    t.ingest(pkt({ host: 'x.com', ...over }));
+    await vi.advanceTimersByTimeAsync(300);
+  };
+
+  it('flags an impossible pin once and leaves it in place', async () => {
+    const { events, tracker } = setup({ getHomeAirports: () => [envHome()] });
+    await openFlow(tracker);
+    tracker.ingest(pkt({ rttMs: 4.00000000000001 }));
+    tracker.ingest(pkt({ rttMs: 4 }));
+    const ps = geoPatches(events);
+    expect(ps).toHaveLength(1);
+    expect(ps[0].patch).toEqual({ rttMs: 4, geoCheck: 'impossible' });
+    tracker.stop();
+  });
+
+  it('moves the pin to an airport named in the host name', async () => {
+    const { events, tracker } = setup({ getHomeAirports: () => [envHome()] });
+    await openFlow(tracker, { host: 'edge-ist3.cdn.example' });
+    tracker.ingest(pkt({ rttMs: 4 }));
+    expect(geoPatches(events)[0].patch).toMatchObject({
+      geoCheck: 'moved', dstLat: 41.01, dstLng: 28.98, city: 'Istanbul', country: 'TR', countryFlag: '🇹🇷', geoConfidence: 'city',
+      geoLat: 35.7, geoLng: 139.7, geoCity: 'Tokyo', geoCountry: 'JP',
+    });
+    tracker.stop();
+  });
+
+  it('a host name that arrives after the verdict still moves the pin, once', async () => {
+    const { events, tracker } = setup({ getHomeAirports: () => [envHome()] });
+    tracker.ingest(pkt({}));
+    await vi.advanceTimersByTimeAsync(2300); // no host yet: opens after the DNS hold
+    tracker.ingest(pkt({ rttMs: 4 }));
+    tracker.ingest(pkt({ host: 'edge-ist3.cdn.example' }));
+    tracker.ingest(pkt({ host: 'edge-ist3.cdn.example' }));
+    const ps = geoPatches(events);
+    expect(ps.map((p) => p.patch.geoCheck)).toEqual(['impossible', 'moved']);
+    expect(ps[1].patch).toMatchObject({ city: 'Istanbul', dstLat: 41.01 });
+    tracker.stop();
+  });
+
+  it('uses a reverse-DNS airport even after SNI re-keyed the flow', async () => {
+    let answer!: (names: string[]) => void;
+    const dns = await import('dns/promises');
+    (dns.reverse as Mock).mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const { events, tracker } = setup({ getHomeAirports: () => [envHome()] });
+    tracker.ingest(pkt({ dstIp: '9.9.9.9' })); // SYN: no name yet, filed by IP
+    await openFlow(tracker, { dstIp: '9.9.9.9', host: 'www.example.com' }); // ClientHello SNI re-files it by host
+    tracker.ingest(pkt({ dstIp: '9.9.9.9', rttMs: 4 }));
+    answer(['edge-ist3.cdn.example']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(geoPatches(events).map((p) => p.patch.geoCheck)).toEqual(['impossible', 'moved']);
+    tracker.stop();
+  });
+
+  it('inbound flows move the remote end, never home', async () => {
+    const { events, tracker } = setup({ getHomeAirports: () => [envHome()] });
+    const inb = { direction: 'inbound' as const, srcIp: '8.8.8.8', dstIp: '192.168.1.5', srcPort: 443, dstPort: 50000 };
+    await openFlow(tracker, { ...inb, host: 'edge-ist3.cdn.example' });
+    tracker.ingest(pkt({ ...inb, rttMs: 4 }));
+    const p = geoPatches(events)[0].patch;
+    expect(p.geoCheck).toBe('moved');
+    expect(p.dstLat).toBe(41.01);
+    expect(p).not.toHaveProperty('srcLat');
+    tracker.stop();
+  });
+
+  it('skips fallback homes and LAN destinations', async () => {
+    const a = setup({ getHomeAirports: () => [envHome({ source: 'fallback' })] });
+    await openFlow(a.tracker);
+    a.tracker.ingest(pkt({ rttMs: 4 }));
+    expect(geoPatches(a.events)).toHaveLength(0);
+    a.tracker.stop();
+    const b = setup({ getHomeAirports: () => [envHome()] });
+    await openFlow(b.tracker, { dstIp: '192.168.1.9' });
+    b.tracker.ingest(pkt({ dstIp: '192.168.1.9', rttMs: 4 }));
+    expect(geoPatches(b.events)).toHaveLength(0);
+    b.tracker.stop();
+  });
+
+  it('uses the home as of check time', async () => {
+    let home = envHome({ source: 'fallback' });
+    const { events, tracker } = setup({ getHomeAirports: () => [home] });
+    await openFlow(tracker);
+    home = envHome({ lat: 35.7, lng: 139.7 }); // home moves next to the pin
+    tracker.ingest(pkt({ rttMs: 4 }));
+    expect(geoPatches(events)[0].patch.geoCheck).toBe('ok');
+    tracker.stop();
+  });
+});
+
+describe('noDns', () => {
+  const noDnsPatches = (events: FlightEvent[]) =>
+    events.filter((e) => e.event === 'updated' && 'noDns' in e.patch).map((e) => (e as { patch: object }).patch);
+  const afterGrace = async () => {
+    const r = setup();
+    await vi.advanceTimersByTimeAsync(121_000);
+    return r;
+  };
+
+  const otherAnswer = (tracker: FlowTracker) =>
+    tracker.ingest(pkt({ dstIp: '127.0.0.53', srcPort: 53, dstPort: 53, protocol: 'UDP', dnsAnswers: ['1.1.1.1'] }));
+
+  it('flags a flow with no DNS answer and no SNI 5s after open', async () => {
+    const { events, tracker } = await afterGrace();
+    otherAnswer(tracker);
+    tracker.ingest(pkt());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(noDnsPatches(events)).toEqual([]); // opens at ~2s, decision due ~7s
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(noDnsPatches(events)).toEqual([{ noDns: true }]);
+    tracker.stop();
+  });
+
+  it('is false when DNS answered the IP', async () => {
+    const { events, tracker } = await afterGrace();
+    tracker.ingest(pkt({ dstIp: '127.0.0.53', srcPort: 53, dstPort: 53, protocol: 'UDP', dnsAnswers: ['8.8.8.8'] }));
+    tracker.ingest(pkt());
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(noDnsPatches(events)).toEqual([]);
+    tracker.stop();
+  });
+
+  it('is false at first SNI and not re-decided later', async () => {
+    const { events, tracker } = await afterGrace();
+    tracker.ingest(pkt());
+    await vi.advanceTimersByTimeAsync(1000);
+    tracker.ingest(pkt({ host: 'x.com' }));
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(noDnsPatches(events)).toEqual([]);
+    tracker.stop();
+  });
+
+  it('never flags when no DNS answer was ever seen (tcpdump / all-DoH)', async () => {
+    const { events, tracker } = await afterGrace();
+    tracker.ingest(pkt());
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(noDnsPatches(events)).toEqual([]);
+    tracker.stop();
+  });
+
+  it('never flags inbound, DNS-port or LAN flows', async () => {
+    const { events, tracker } = await afterGrace();
+    otherAnswer(tracker);
+    tracker.ingest(pkt({ direction: 'inbound', srcIp: '8.8.8.8', dstIp: '192.168.1.5', srcPort: 443, dstPort: 50000 }));
+    tracker.ingest(pkt({ dstIp: '9.9.9.9', dstPort: 853 }));
+    tracker.ingest(pkt({ dstIp: '192.168.1.9', srcPort: 50001 }));
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(noDnsPatches(events)).toEqual([]);
+    tracker.stop();
+  });
+
+  it('clear() restarts the startup grace', async () => {
+    const { events, tracker } = await afterGrace();
+    otherAnswer(tracker);
+    tracker.clear();
+    otherAnswer(tracker);
+    tracker.ingest(pkt());
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(noDnsPatches(events)).toEqual([]);
+    tracker.stop();
+  });
+
+  it('is never set for flows opened inside the startup grace', async () => {
+    const { events, tracker } = setup();
+    await vi.advanceTimersByTimeAsync(60_000);
+    tracker.ingest(pkt());
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(noDnsPatches(events)).toEqual([]);
     tracker.stop();
   });
 });

@@ -13,6 +13,7 @@ import { useDiagnosticsStore } from '@/store/diagnostics';
 import { arcProgressLive, STORE_PUSH_MS } from '@/lib/anim';
 import { CRUISE_MS, CRUISE_TARGET, DESCENT_MS, LANDED_TTL_MS, MAX_LANDED } from '@/config';
 import { downloadFile } from '@/lib/utils';
+import { useTracerouteStore } from '@/store/traceroute';
 import { LiveState, parseServerMessage, type LiveFlight } from '@/lib/live-state';
 
 // Control handle — live while the socket is open so the UI (MetricsStrip) can
@@ -140,6 +141,8 @@ export function useLiveFlights(enabled: boolean): void {
           for (const e of msg.events) if (state.apply(e, now)) pushPending = true;
         } else if (msg.type === 'reset') {
           resetFlights();
+        } else if (msg.type === 'traceroute_result') {
+          useTracerouteStore.getState().finish(msg);
         } else if (msg.type === 'log') {
           downloadFile(msg.ndjson, 'application/x-ndjson', 'ndjson');
         } else if (msg.type === 'error') {
