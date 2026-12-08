@@ -16,6 +16,7 @@ import {
 import { globeMaterialFor } from '@/lib/globe-material';
 import { interpolateArc, arcPoints, greatCircleKm, arcAltitude } from '@/lib/interpolate';
 import { createPlaneMesh, disposeUnusedMaterials } from '@/lib/globe-meshes';
+import { releaseShared } from '@/lib/globe-plane-geometry';
 import { trailPathColors } from '@/lib/trail-color';
 import { liveProgress } from '@/lib/anim';
 import { reducedMotion } from '@/lib/motion';
@@ -462,6 +463,7 @@ export default function GlobeView() {
   useEffect(
     () => () => {
       clearTimeout(idleTimer.current);
+      releaseShared(); // drop the dead renderer's listeners on cached geometries/materials
       rendererRef.current?.forceContextLoss();
     },
     [],

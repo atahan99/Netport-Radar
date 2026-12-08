@@ -77,6 +77,19 @@ describe('WsHub security gate', () => {
     await expect(connect(port, { origin: 'https://evil.example' })).rejects.toThrow('rejected');
   });
 
+  it('refuses connections beyond 16 concurrent clients', async () => {
+    const { port } = makeHub(null);
+    const open = [];
+    for (let i = 0; i < 16; i++) open.push((await connect(port)).ws);
+    await expect(connect(port)).rejects.toThrow('rejected');
+    const closed = new Promise((r) => open[0].once('close', r));
+    open[0].close();
+    await closed;
+    await new Promise((r) => setTimeout(r, 50)); // server side sees the close
+    await expect(connect(port)).resolves.toBeDefined();
+    for (const ws of open) ws.close();
+  });
+
   it('token mode: connection requires the boot token', async () => {
     const { port } = makeHub('s3cr3t');
     await expect(connect(port)).rejects.toThrow('rejected'); // no token
@@ -129,6 +142,41 @@ describe('WsHub inbound validation', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(calls).toBe(1);
     await expect(connect(port)).resolves.toBeDefined();
+    ws.close();
+  });
+
+  it('passes each connection its own socket to onClient', async () => {
+    const { hub, port } = makeHub(null);
+    const seen: unknown[] = [];
+    hub.onClient = (_m, _r, client) => void seen.push(client);
+    const a = await connect(port);
+    const b = await connect(port);
+    for (const c of [a, b, a]) {
+      c.ws.send('{"type":"export"}');
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(seen).toHaveLength(3);
+    expect(seen[0]).toBe(seen[2]);
+    expect(seen[0]).not.toBe(seen[1]);
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it('answers export_busy without asking onClient to build an export while one is in flight', async () => {
+    const { hub, port } = makeHub(null);
+    const onClient = vi.fn();
+    hub.onClient = onClient;
+    const other = { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn() };
+    (hub as unknown as { sendTo: (ws: unknown, m: ServerMessage) => void }).sendTo(other, { type: 'log', ndjson: 'x' });
+    const { ws, msgs } = await connect(port);
+    ws.send('{"type":"export"}');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(onClient).not.toHaveBeenCalled();
+    expect(msgs[1]).toMatchObject({ type: 'error', code: 'export_busy' });
+    other.send.mock.calls[0][1](); // export flushed
+    ws.send('{"type":"export"}');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(onClient).toHaveBeenCalledOnce();
     ws.close();
   });
 

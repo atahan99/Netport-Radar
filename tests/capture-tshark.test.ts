@@ -47,6 +47,11 @@ describe('parseTsharkLine', () => {
     expect(httpHost!.host).toBe('plain.example');
   });
 
+  it('caps an oversized hostname at 253 chars', () => {
+    const p = parseTsharkLine(line({ 0: '192.168.1.5', 1: '1.2.3.4', 4: '5', 5: '443', 8: 'eth:ip:tcp:tls', 10: 'a'.repeat(5000) }), LOCAL);
+    expect(p!.host).toHaveLength(253);
+  });
+
   it('uses IPv6 columns when IPv4 empty; sets isIPv6 + inbound', () => {
     const p = parseTsharkLine(
       line({ 2: '2606:2800::1', 3: '2001:db8::1', 4: '443', 5: '40000', 8: 'eth:ipv6:tcp:tls', 9: '60' }),
@@ -151,6 +156,7 @@ describe('detectFromFrameProtos precedence', () => {
     expect(detectFromFrameProtos('eth:ip:udp:quic').protocol).toBe('UDP');
     expect(detectFromFrameProtos('eth:ip:icmp').protocol).toBe('ICMP');
     expect(detectFromFrameProtos('eth:ip:tcp:tls').protocol).toBe('TCP');
+    expect(detectFromFrameProtos('eth:ethertype:ip:esp', 0).protocol).toBe('IP');
   });
 });
 

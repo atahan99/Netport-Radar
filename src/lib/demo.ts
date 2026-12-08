@@ -18,7 +18,7 @@ import { useConnectionStore } from '@/store/connection';
 import { liveryColor, normalizeProcess } from './livery';
 import { greatCircleKm } from './interpolate';
 
-export const DEMO_HOME_AIRPORTS: HomeAirport[] = [
+const DEMO_HOME_AIRPORTS: HomeAirport[] = [
   { id: 'primary', label: 'Istanbul, TR', lat: 41.01, lng: 28.97, ip: '78.162.41.9', isVpn: false },
   { id: 'vpn-1', label: 'Zürich, CH (VPN)', lat: 47.37, lng: 8.54, ip: '185.220.70.2', isVpn: true },
 ];

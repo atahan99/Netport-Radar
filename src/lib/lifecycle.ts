@@ -16,11 +16,16 @@ export interface Pose {
 
 const TAU = Math.PI * 2;
 
-// Deterministic per-flight angle so orbiting planes spread out instead of stacking.
-function phaseOffset(id: string): number {
+// Stable 32-bit string hash for per-flight visual offsets.
+export function hashId(id: string): number {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  return ((h % 1000) / 1000) * TAU;
+  return h;
+}
+
+// Deterministic per-flight angle so orbiting planes spread out instead of stacking.
+function phaseOffset(id: string): number {
+  return ((hashId(id) % 1000) / 1000) * TAU;
 }
 
 function orbit(

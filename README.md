@@ -87,9 +87,9 @@ to your user before it parses anything.
   inject traffic.
 - Once the parent has dropped privileges, the broker treats its messages as
   untrusted: `init` is accepted once, the `-Z` user comes from the broker's own
-  `SUDO_USER`, and interface names are validated.
-- The drop fails closed: if `setuid` fails or the process is still uid 0, the
-  server exits.
+  `SUDO_USER`, and an interface switch must name an interface that exists.
+- The drop fails closed: if `setgid`, `setgroups` or `setuid` fails, or the
+  process is still uid 0 or still has supplementary groups, the server exits.
 - Without sudo (ChmodBPF on macOS, `setcap` on Linux) everything runs in one
   unprivileged process.
 
@@ -99,9 +99,12 @@ to your user before it parses anything.
   origins, so a website you visit can't read the feed.
 - `NETPORT_BIND=0.0.0.0` opens the dashboard to your LAN and requires a per-boot
   token on every WebSocket connection.
-- Inbound frames are capped at 4 KB and must match one of three message shapes
-  (export, interface switch, traceroute).
-  The static server answers 404 for any path outside `dist/`.
+- At most 16 WebSocket clients connect at once. Inbound frames are capped at
+  4 KB and must match one of three message shapes (export, interface switch,
+  traceroute). Traceroute is limited to one per 2 s per connection; exports and
+  interface switches share one 2 s limit across all connections, and an invalid
+  switch doesn't use it up.
+- The static server answers 404 for any path outside `dist/`.
 
 ### What leaves the machine
 
@@ -212,6 +215,7 @@ Linux).
   make a correct pin look impossible.
 - On a shared machine, other local accounts can also connect to the loopback
   WebSocket and read the feed. The origin check stops websites, not local users.
+  A local process can also take all 16 WebSocket slots and lock the browser out.
 - Under sudo, `dumpcap`/`tcpdump` are resolved from your `PATH` and run as root.
   The resolved paths are printed at startup; make sure they aren't writable by
   other users.

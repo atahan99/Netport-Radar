@@ -59,11 +59,11 @@ one process and `lsof` runs inline.
 | `index.ts` | Entry point: preflight, inline vs brokered capture, control messages, shutdown |
 | `config.ts` | Ports, bind host, token, timing constants |
 | `capture.ts` | Backend detection, raw capture and decoder processes, line parsers, GeoIP, reverse-DNS cache |
-| `capture-supervisor.ts` | Keeps one capture process alive: restart once, declare dead after a second death within 30 s, stop on permission errors |
+| `capture-supervisor.ts` | Keeps one capture process alive: restart once, declare dead after a second death within 30 s and retry every 30 s, stop on permission errors |
 | `priv-broker.ts` | Root broker: raw capture, `lsof`, pcap stream to the parent |
 | `pcap-socket.ts` | Parent side of the pcap stream: Unix socket listener with the nonce check |
 | `broker-protocol.ts` | Checks the broker applies to messages from the parent |
-| `privdrop.ts` | Drop target from `SUDO_UID`/`SUDO_GID`, `setgid`/`setgroups`/`setuid`, fail-closed check |
+| `privdrop.ts` | Drop target from `SUDO_UID`/`SUDO_GID`, `setgid`/`setgroups`/`setuid`, fail-closed checks (uid, supplementary groups) |
 | `home.ts` | Public-IP geolocation for the home airport |
 | `flow-tracker.ts` | Packets to flows (hostname and /64 merging keys), phase machine, metrics, classification, snapshot |
 | `net-utils.ts` | Address helpers for the flow tracker (loopback, LAN, /64) |
@@ -71,15 +71,20 @@ one process and `lsof` runs inline.
 | `airports.ts` | Airport and CDN city codes, read from server names |
 | `traceroute.ts` | On-demand `traceroute` to one flight's IP, one run at a time |
 | `process-names.ts` | `lsof -i -nP +c0 -FpcuPn` polling, `proto:port` to process and PID |
-| `ws.ts` | WsHub: batching, init and error replay, origin/token gate, inbound validation |
+| `ws.ts` | WsHub: batching, init and error replay, origin/token gate, 16-client cap, inbound validation |
 | `static.ts` | Static file server for `dist/`, confined to that directory |
 | `logger.ts` | In-memory NDJSON session log (capped at 200k lines) |
 
 The phase machine: a new 5-tuple starts in `taxi` and waits up to 2 s for DNS,
 then emits `opened`. Data moves it to `cruise`; more than 5 s idle moves it to
-`hold`, and new data back to `cruise`. FIN or RST starts a 2 s `descent`, then
-`landed`, and the server drops the flow 30 s later (the client keeps it about
-60 s for the fade, at most the newest 500). A flow with no packets for 120 s is closed.
+`hold`, and new data back to `cruise`. A flight that opens before any bytes
+arrive stays in `taxi` until they do. FIN or RST on the flight's own connection
+starts a 2 s `descent`, then `landed`, and the server drops the flow 30 s later
+(the client keeps it about 60 s for the fade, at most the newest 500). A flow
+with no packets for 120 s is closed.
+
+tshark runs with `-M 500000`, so it resets its dissector state every 500,000
+packets and a long session doesn't keep growing its memory.
 
 ## Privilege separation
 
@@ -92,7 +97,8 @@ it is still root:
    to. The broker removes the directory when it exits.
 2. Forks the broker and sends it `init` (backend, interface, socket path, a
    random nonce).
-3. Drops to `SUDO_UID`/`SUDO_GID` and exits if that fails or leaves it at uid 0.
+3. Drops to `SUDO_UID`/`SUDO_GID` and exits if that fails or leaves it at uid 0
+   or with supplementary groups.
 
 For each capture instance the broker starts `dumpcap -w -` (or `tcpdump -Z
 <user>`), connects to the socket, writes the nonce line and pipes the capture
@@ -108,7 +114,9 @@ is parsed directly.
 
 After the drop, the broker treats the parent as untrusted: `init` is accepted
 once, the `-Z` user comes from the broker's own environment, and every interface
-name is checked. The socket path must look like one `index.ts` made, since root
+name is checked. A `switch` must also name an interface in
+`os.networkInterfaces()`, because dumpcap reads any other name as a file or
+pipe path. The socket path must look like one `index.ts` made, since root
 connects to it and deletes its directory. `lsof` rows owned by other login
 users (uid at or above 501 on macOS, 1000 on Linux, other than `SUDO_UID`) are
 dropped before the table reaches the parent; system daemons stay attributed.
@@ -127,7 +135,8 @@ view (`aggregate`), view and theme, persisted to sessionStorage), `backend`, `co
 messages, validating each one first (`parseServerMessage`, `isFlight`, patches
 limited to existing fields). `lib/live.ts` owns the socket, the reconnect logic
 (each handler checks that it still owns the current socket) and the rAF loop that
-animates progress and pushes to the store at 10 Hz.
+animates progress and pushes to the store at 10 Hz. On reconnect, flights
+missing from the new `init` snapshot are retired into the session totals.
 
 **Render queue** (`lib/render-queue.ts`). At most 150 flights plus 20 DNS drones.
 When full, landed flights go first, then hold, then taxi; cruise and descent
@@ -135,19 +144,20 @@ are never dropped. Components subscribe only to the filter fields that affect
 the queue, and the memo compares them by value.
 
 **Views.**
-- **Shared position math.** `lib/flight-pos.ts` (`flightWorldPos`) is the one
+- Shared position math: `lib/flight-pos.ts` (`flightWorldPos`) is the one
   place that computes where a plane is (LAN pinning, lifecycle pose, arc
   altitude). The 2D markers, 3D meshes, 3D hit-testing, flight card and leader
   line all use it.
-- **`MapView`** runs two cadences. Marker positions update every other frame
+- `MapView` runs two cadences. Marker positions update every other frame
   with cached elements and change-detected style writes. Trails, routes,
   destinations and chip placement rebuild at about 10 Hz. Marker DOM is in
   `lib/map-markers.ts`, layers in `lib/map-layers.ts`, theme paint in
   `lib/map-theme.ts`, and chip collision culling in `lib/chip-layout.ts`.
-- **`GlobeView`** is lazy-loaded. It draws low-poly aircraft meshes with shared
+- `GlobeView` is lazy-loaded. It draws low-poly aircraft meshes with shared
   geometry and material caches (`lib/globe-meshes.ts`), strobes, a far-zoom LOD
-  and projection-based click selection. On unmount it releases the WebGL
-  context.
+  and projection-based click selection. three-globe disposes the geometry and
+  materials of every plane it removes, so the shared ones have a no-op
+  `dispose`. On unmount it releases the WebGL context.
 
 **Theming** (`lib/themes.ts`, eight themes). The 2D map recolors the CARTO
 dark-matter style per layer type, or switches to Positron or Esri imagery. The
@@ -183,7 +193,13 @@ attribution emits `updated`, and both views recolor the plane.
 Once a hostname is known (SNI or reverse DNS), the flow key becomes
 `localIp>host:hostname:port:proto`, so IPv4 and IPv6 flows to the same host become
 one flight. Late resolution re-keys the flow and absorbs the duplicate, adding
-up the byte counters. Hostless IPv6 flows merge within their `/64`. Until a
+up the byte counters. The same happens when a second connection to the same
+host gets its name: it joins the existing flight. The absorbed connection's
+5-tuple keeps pointing at that flight (the newest 64 per flight), so its later
+packets, which carry no SNI, still count there. If the OS reuses that local
+port for a connection that names a different host, the old pointer is dropped
+and the new connection gets its own flight. Hostless IPv6 flows merge
+within their `/64`. Until a
 hostname resolves, a v4 and v6 pair shows as two flights.
 
 ## Pin check and traceroute
@@ -195,10 +211,12 @@ limit is `ok`. A pin outside it stays where GeoIP put it and is marked
 `impossible`; the views draw it dashed with an "est." label. If the SNI or
 reverse-DNS name carries an airport code (`airports.ts`) inside the limit, the
 pin moves there and is marked `moved`. The flow tracker runs the check again
-when the SNI arrives or the PTR lookup resolves.
+when the SNI arrives or the PTR lookup resolves. If the home location isn't
+known yet (right after startup), the check waits for a later round-trip time.
 
 `noDns` marks an outbound flow whose IP never appeared in a DNS answer and that
-shows no SNI or HTTP host within 5 s. It is off for the first 2 minutes after
+shows no SNI or HTTP host within 5 s. DNS answers are remembered for 24 h, up
+to 5,000 addresses. The badge is off for the first 2 minutes after
 startup, while the tracker has not yet seen enough DNS traffic.
 
 A `traceroute` message carries only a flight id. The server looks the IP up in

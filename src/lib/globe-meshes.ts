@@ -6,7 +6,8 @@
 
 import * as THREE from 'three';
 import type { Flight, AircraftType } from '@/types';
-import { getGeometries } from './globe-plane-geometry';
+import { getGeometries, shared, realDispose } from './globe-plane-geometry';
+import { hashId } from './lifecycle';
 
 // Globe radius in three-globe scene units is 100; size meshes relative to that.
 const GLOBE_MESH_BASE = 3.2;
@@ -26,6 +27,7 @@ const TYPE_SCALE: Record<AircraftType, number> = {
 
 const matCache = new Map<string, THREE.Material>();
 
+
 let haloGeo: THREE.BufferGeometry | null = null;
 let haloMat: THREE.Material | null = null;
 
@@ -33,7 +35,7 @@ function getMaterial(color: string, stealth: boolean): THREE.Material {
   const key = stealth ? `${color}|s` : color;
   let m = matCache.get(key);
   if (!m) {
-    m = new THREE.MeshStandardMaterial({
+    m = shared(new THREE.MeshStandardMaterial({
       color,
       roughness: 0.55,
       metalness: 0.35,
@@ -41,21 +43,23 @@ function getMaterial(color: string, stealth: boolean): THREE.Material {
       emissiveIntensity: 0.45, // enough self-glow that planes stand off the dark globe
       transparent: stealth,
       opacity: stealth ? 0.6 : 1,
-    });
+    }));
     matCache.set(key, m);
   }
   return m;
 }
 
 function getHalo(): THREE.Mesh {
-  if (!haloGeo) haloGeo = new THREE.RingGeometry(0.62, 0.78, 28).rotateX(-Math.PI / 2);
+  if (!haloGeo) haloGeo = shared(new THREE.RingGeometry(0.62, 0.78, 28).rotateX(-Math.PI / 2));
   if (!haloMat)
-    haloMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-    });
+    haloMat = shared(
+      new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      }),
+    );
   const mesh = new THREE.Mesh(haloGeo, haloMat);
   mesh.visible = false;
   return mesh;
@@ -81,9 +85,9 @@ let strobeMatR: THREE.Material | null = null;
 function makeStrobes(type: AircraftType): THREE.Mesh[] {
   const tip = STROBE_TIP[type];
   if (!tip) return [];
-  if (!strobeGeo) strobeGeo = new THREE.SphereGeometry(0.035, 6, 4);
-  if (!strobeMatL) strobeMatL = new THREE.MeshBasicMaterial({ color: '#ff3b30' });
-  if (!strobeMatR) strobeMatR = new THREE.MeshBasicMaterial({ color: '#34c759' });
+  if (!strobeGeo) strobeGeo = shared(new THREE.SphereGeometry(0.035, 6, 4));
+  if (!strobeMatL) strobeMatL = shared(new THREE.MeshBasicMaterial({ color: '#ff3b30' }));
+  if (!strobeMatR) strobeMatR = shared(new THREE.MeshBasicMaterial({ color: '#34c759' }));
   const left = new THREE.Mesh(strobeGeo, strobeMatL);
   left.position.set(-tip.x, 0.02, tip.z);
   const right = new THREE.Mesh(strobeGeo, strobeMatR);
@@ -91,12 +95,6 @@ function makeStrobes(type: AircraftType): THREE.Mesh[] {
   left.visible = false;
   right.visible = false;
   return [left, right];
-}
-
-function hashId(id: string): number {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  return h;
 }
 
 /** Blink the wingtip strobes (~1.2s period). `animate=false` keeps them off. */
@@ -111,7 +109,7 @@ export function updateStrobes(obj: THREE.Object3D, now: number, animate: boolean
 // camera is far out (recolored together with the body via the isBody tag).
 let dotGeo: THREE.BufferGeometry | null = null;
 function getDotGeo(): THREE.BufferGeometry {
-  if (!dotGeo) dotGeo = new THREE.SphereGeometry(0.16, 6, 5);
+  if (!dotGeo) dotGeo = shared(new THREE.SphereGeometry(0.16, 6, 5));
   return dotGeo;
 }
 
@@ -195,8 +193,8 @@ const FLARE_MS = 800;
 let flareGeoInner: THREE.BufferGeometry | null = null;
 let flareGeoOuter: THREE.BufferGeometry | null = null;
 function getFlareGeos(): [THREE.BufferGeometry, THREE.BufferGeometry] {
-  if (!flareGeoInner) flareGeoInner = new THREE.RingGeometry(0.55, 0.74, 28).rotateX(-Math.PI / 2);
-  if (!flareGeoOuter) flareGeoOuter = new THREE.RingGeometry(0.6, 0.7, 28).rotateX(-Math.PI / 2);
+  if (!flareGeoInner) flareGeoInner = shared(new THREE.RingGeometry(0.55, 0.74, 28).rotateX(-Math.PI / 2));
+  if (!flareGeoOuter) flareGeoOuter = shared(new THREE.RingGeometry(0.6, 0.7, 28).rotateX(-Math.PI / 2));
   return [flareGeoInner, flareGeoOuter];
 }
 
@@ -252,7 +250,7 @@ export function disposeUnusedMaterials(activeColors: Set<string>): void {
   for (const [key, mat] of matCache) {
     const color = key.replace(/\|s$/, '');
     if (!activeColors.has(color)) {
-      mat.dispose();
+      realDispose(mat); // instance dispose is a no-op (shared)
       matCache.delete(key);
     }
   }

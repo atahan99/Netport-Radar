@@ -17,7 +17,7 @@ const CHIP_BORDER = 'rgba(255,255,255,0.14)';
 
 // Paint an icon path via style (not attributes) so CSS vars work for selection.
 // Fill icons get a thin dark outline so livery colors read on light basemaps.
-export function paintIconPath(path: SVGPathElement, f: Flight, selected: boolean): void {
+function paintIconPath(path: SVGPathElement, f: Flight, selected: boolean): void {
   const icon = AIRCRAFT_ICONS[f.aircraftType];
   const color = selected ? SELECTED_COLOR : f.liveryColor;
   if (icon.mode === 'fill') {
@@ -34,7 +34,7 @@ export function paintIconPath(path: SVGPathElement, f: Flight, selected: boolean
 // NOTE: no CSS filter here — a per-icon drop-shadow forces a re-raster of every
 // marker on every transform change (~3x frame cost at 150 planes). The dark
 // outline stroke (paintIconPath) provides the same legibility for free.
-export function iconSvg(f: Flight, size: number): string {
+function iconSvg(f: Flight, size: number): string {
   const icon = AIRCRAFT_ICONS[f.aircraftType];
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" style="display:block;overflow:visible"><path d="${icon.d}" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
@@ -63,7 +63,7 @@ export function makeMarkerEl(f: Flight): HTMLDivElement {
 
 // Two-ring landing shockwave (mirrors the 3D globe flare): bright inner ring
 // in the livery color + a faster, softer white outer ring.
-export function spawnFlare(el: HTMLElement, color: string): void {
+function spawnFlare(el: HTMLElement, color: string): void {
   const base =
     'position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border-radius:50%;pointer-events:none;';
   const inner = document.createElement('div');

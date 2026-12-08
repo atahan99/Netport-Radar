@@ -10,14 +10,17 @@ npm run test:e2e              # browser smoke test (demo mode, headless Chromium
 ```
 
 The unit tests cover the capture parsers (fixture strings, so CI needs no capture
-tools), the flow tracker's phase machine and snapshot, the pin check and airport codes,
-the traceroute output parser, the capture supervisor,
-the WebSocket hub's origin/token gate and inbound validation, the static
-server's path confinement, the pcap socket's nonce check, the `lsof` parser and
-retention, and the live client's reconnect and init handling against a fake
-WebSocket. The board, flight card, filter panel, filter chips and scene announcer have
-component tests on happy-dom. The map and globe views, process wiring in
-`server/index.ts` and three.js mesh construction are checked live instead (below).
+tools), the flow tracker's phase machine, parallel-connection merging and
+snapshot, the pin check and airport codes, the traceroute output parser, the
+capture supervisor and its 30 s retry, the privilege drop's fail-closed checks,
+the WebSocket hub's origin/token gate, 16-client cap, `export_busy` reply and
+inbound validation, the static server's path confinement, the pcap socket's
+nonce check, the `lsof` parser and retention, and the live client's reconnect
+and init handling against a fake WebSocket. A globe test checks that shared
+plane geometry and materials survive three-globe's `dispose`. The board, flight
+card, filter panel, filter chips and scene announcer have component tests on
+happy-dom. The map and globe views and the process wiring in `server/index.ts`
+are checked live instead (below).
 
 ## Live checks
 

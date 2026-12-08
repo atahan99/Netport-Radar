@@ -24,6 +24,7 @@ interface TracerouteStore {
   byId: Record<string, Entry>;
   start: (id: string) => void;
   finish: (msg: TracerouteResult) => void;
+  reset: () => void;
 }
 
 export const useTracerouteStore = create<TracerouteStore>((set) => ({
@@ -47,5 +48,10 @@ export const useTracerouteStore = create<TracerouteStore>((set) => ({
     set((s) => ({
       byId: { ...s.byId, [msg.id]: { running: false, hops: msg.hops, error: msg.error } },
     }));
+  },
+  reset: () => {
+    for (const t of timers.values()) clearTimeout(t);
+    timers.clear();
+    set({ byId: {} });
   },
 }));

@@ -11,6 +11,7 @@
 //                  plus one socket connection per capture instance (pcap data)
 
 import net from 'net';
+import * as os from 'os';
 import type { ChildProcess } from 'child_process';
 import { startRawCapture, type CaptureBackend } from './capture';
 import { superviseCapture } from './capture-supervisor';
@@ -106,6 +107,8 @@ process.on('message', (m: BrokerIn) => {
     );
   } else if (m.t === 'switch') {
     if (!initialized || typeof m.iface !== 'string' || !IFACE_RE.test(m.iface)) return;
+    // dumpcap reads a non-interface name as a pipe/file path; init is exempt (pre-drop, may be "any").
+    if (!Object.hasOwn(os.networkInterfaces(), m.iface)) return;
     iface = m.iface;
     sup?.restart();
   } else if (m.t === 'boost') {

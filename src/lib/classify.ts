@@ -157,15 +157,3 @@ export function protocolBadgeClass(protocol: DetectedProtocol): string {
   return map[protocol] ?? 'bg-zinc-700/60 text-zinc-300 border border-zinc-600';
 }
 
-export const AIRCRAFT_LABELS: Record<AircraftType, string> = {
-  widebody: 'Wide-body airliner',
-  narrowbody: 'Narrow-body jet',
-  cargo: 'Cargo freighter',
-  helicopter: 'Helicopter / prop',
-  privatejet: 'Private jet',
-  satellite: 'Satellite relay',
-  drone: 'Recon drone',
-  ambulance: 'Air ambulance',
-  stealth: 'Stealth aircraft',
-  broadcast: 'Broadcast tanker',
-};

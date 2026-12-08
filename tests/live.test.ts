@@ -5,6 +5,8 @@ import { LiveState, isFlight, parseServerMessage } from '../src/lib/live-state';
 import { useLiveFlights, liveReconnect } from '../src/lib/live';
 import { useFlightsStore } from '../src/store/flights';
 import { useConnectionStore } from '../src/store/connection';
+import { useTracerouteStore } from '../src/store/traceroute';
+import { useBackendStore } from '../src/store/backend';
 import { makeFlight } from './helpers';
 import { flightEndpoints } from '../src/lib/arc';
 
@@ -105,7 +107,7 @@ describe('LiveState', () => {
 
     const home = { id: 'primary', label: 'x', lat: 1, lng: 2, ip: '', isVpn: false };
     const msg = parseServerMessage(
-      JSON.stringify({ type: 'home_update', homeAirports: [home, { ...home, id: 'bad', lat: 'NaN' }, null] }),
+      JSON.stringify({ type: 'home_update', homeAirports: [home, { ...home, id: 'bad', lat: 'NaN' }, { ...home, id: 'nolabel', label: undefined }, { ...home, id: 'novpn', isVpn: 'no' }, null] }),
     );
     expect(msg).toEqual({ type: 'home_update', homeAirports: [home] });
   });
@@ -209,7 +211,7 @@ describe('useLiveFlights reconnect', () => {
     expect(useFlightsStore.getState().selectedFlightId).toBeNull();
   });
 
-  it('a reset retires landed flights so session stats keep them', () => {
+  it('a reset retires all flights so session stats keep them', () => {
     useFlightsStore.setState({ retired: [] });
     renderHook(() => useLiveFlights(true));
     const ws = FakeWS.instances[0];
@@ -219,7 +221,36 @@ describe('useLiveFlights reconnect', () => {
     ws.message({ type: 'batch', events: [{ event: 'closed', id: 'A', bytesTotal: 1, durationMs: 1 }] });
     vi.advanceTimersByTime(200);
     ws.message({ type: 'reset' });
+    expect(useFlightsStore.getState().retired.map((f) => f.id).sort()).toEqual(['A', 'B']);
+  });
+
+  it('a new flight clears the capture-dead banner', () => {
+    renderHook(() => useLiveFlights(true));
+    const ws = FakeWS.instances[0];
+    ws.open();
+    ws.message({ type: 'error', code: 'capture_dead', message: 'Capture keeps dying' });
+    expect(useBackendStore.getState().error?.code).toBe('capture_dead');
+    ws.message({ type: 'batch', events: [{ event: 'opened', flight: makeFlight({ id: 'NEW' }) }] });
+    expect(useBackendStore.getState().error).toBeNull();
+  });
+
+  it('init retires flights missing from the snapshot and clears traceroutes', () => {
+    useFlightsStore.setState({ retired: [] });
+    renderHook(() => useLiveFlights(true));
+    const ws1 = FakeWS.instances[0];
+    ws1.open();
+    const base = { homeAirports: [], backend: { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: [] } };
+    ws1.message({ type: 'init', ...base, flights: [makeFlight({ id: 'A' }), makeFlight({ id: 'B' })] });
+    useTracerouteStore.getState().start('A');
+    ws1.close();
+    vi.advanceTimersByTime(3100);
+    const ws2 = FakeWS.instances[1];
+    ws2.open();
+    // A finished while offline; the restarted server reuses its id for a new connection.
+    const reusedA = makeFlight({ id: 'A', startedAt: makeFlight().startedAt + 60_000 });
+    ws2.message({ type: 'init', ...base, flights: [makeFlight({ id: 'B' }), reusedA] });
     expect(useFlightsStore.getState().retired.map((f) => f.id)).toEqual(['A']);
+    expect(useTracerouteStore.getState().byId).toEqual({});
   });
 
   it('init after a reconnect replaces the flight list with the snapshot', () => {

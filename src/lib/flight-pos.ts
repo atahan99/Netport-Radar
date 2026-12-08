@@ -37,7 +37,7 @@ export function flightWorldPos(
   // The lng offset is widened by 1/cos(lat) so orbits stay round off the equator.
   const pose = lifecyclePose(f, now);
   return {
-    lat: base.lat + pose.dLat,
+    lat: Math.max(-90, Math.min(90, base.lat + pose.dLat)), // MapLibre setLngLat throws past ±90
     lng: base.lng + correctedLngOffset(pose.dLng, base.lat),
     alt,
     baseLat: base.lat,

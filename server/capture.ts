@@ -13,6 +13,7 @@ import geoip from 'geoip-lite';
 import { open as openMmdb, type Reader, type CityResponse, type AsnResponse } from 'maxmind';
 import { LRUCache } from 'lru-cache';
 import type { DetectedProtocol, HomeAirport } from '../src/types';
+import { greatCircleKm } from '../src/lib/interpolate';
 import { WS_PORT } from './config';
 import { resolveDropTarget } from './privdrop';
 
@@ -154,7 +155,8 @@ const PROCESS_FIELDS = ['frame.process.pid', 'frame.process.name'];
 
 export function tsharkOutputArgs(processInfo: boolean): string[] {
   const fields = processInfo ? [...TSHARK_FIELDS, ...PROCESS_FIELDS] : TSHARK_FIELDS;
-  return ['-l', '-n', '-T', 'fields', '-E', 'separator=\t', '-E', 'occurrence=a', ...fields.flatMap((f) => ['-e', f])];
+  // -M: reset dissector state every 500k packets so a long run doesn't grow memory forever.
+  return ['-l', '-n', '-M', '500000', '-T', 'fields', '-E', 'separator=\t', '-E', 'occurrence=a', ...fields.flatMap((f) => ['-e', f])];
 }
 const TSHARK_ERR = /error|permission|denied|couldn't|failed/i;
 const TCPDUMP_ERR = /error|permission|denied/i;
@@ -272,7 +274,7 @@ export function parseTsharkLine(line: string, localIps: Set<string>): RawPacket 
     length,
     direction: localIps.has(srcIp) ? 'outbound' : 'inbound',
     isIPv6: srcIp.includes(':'),
-    host: sni || httpHost || dnsQuery || undefined,
+    host: (sni || httpHost || dnsQuery).slice(0, 253) || undefined, // DNS name max; hostile traffic can send more
     tcpFin: isSet(at(13)),
     tcpRst: isSet(at(14)),
     pid,
@@ -324,7 +326,9 @@ export function detectFromFrameProtos(
   else if (has('tcp')) detectedProtocol = 'TCP';
   else if (has('udp')) detectedProtocol = 'UDP';
 
-  let protocol = 'TCP';
+  // No transport (ESP, GRE, fragments) → 'IP', not a fake TCP flow.
+  let protocol = 'IP';
+  if (has('tcp')) protocol = 'TCP';
   if (has('udp')) protocol = 'UDP';
   if (has('icmp', 'icmpv6')) protocol = 'ICMP';
   return { detectedProtocol, protocol };
@@ -344,11 +348,12 @@ export function startTcpdump(
 }
 
 // "1.2.3.4.443" → {ip:1.2.3.4, port:443}; "2001:db8::1.443" → {ip:2001:db8::1,
-// port:443}. Only called for TCP/UDP — ICMP endpoints have no trailing port and
-// would otherwise mis-split a v4 IP's last octet (1.2.3.4 → "1.2.3":4).
+// port:443}. Portless lines (ICMP, ESP, GRE, fragments) carry a bare IP: a v4
+// token needs 5 dot parts to have a port, or 1.2.3.4 would split to "1.2.3":4.
 function splitEndpoint(tok: string): { ip: string; port: number } {
   const m = tok.match(/^(.*)\.(\d+)$/);
-  return m ? { ip: m[1], port: Number(m[2]) } : { ip: tok, port: 0 };
+  if (!m || (!tok.includes(':') && tok.split('.').length !== 5)) return { ip: tok, port: 0 };
+  return { ip: m[1], port: Number(m[2]) };
 }
 
 export function parseTcpdumpLine(line: string, localIps: Set<string>): RawPacket | null {
@@ -372,7 +377,8 @@ export function parseTcpdumpLine(line: string, localIps: Set<string>): RawPacket
     if (alt !== 'TCP' && alt !== 'UDP') detected = alt;
   }
 
-  const lenMatch = rest.match(/length (\d+)/);
+  // DNS lines end in "(28)" instead of "length 28".
+  const lenMatch = rest.match(/length (\d+)/) ?? rest.match(/\((\d+)\)$/);
   return {
     srcIp: src.ip,
     dstIp: dst.ip,
@@ -480,15 +486,15 @@ export function geoLookup(ip: string): GeoInfo | null {
   if (cityReader) {
     const c = cityReader.get(ip);
     if (c?.location) {
-      const asnNum = asnReader?.get(ip)?.autonomous_system_number;
+      const asn = asnReader?.get(ip);
       const city = c.city?.names?.en ?? '';
       return {
         lat: c.location.latitude ?? 0,
         lng: c.location.longitude ?? 0,
         country: c.country?.iso_code ?? c.registered_country?.iso_code ?? 'XX',
         city,
-        org: asnReader?.get(ip)?.autonomous_system_organization ?? 'Unknown',
-        asn: asnNum ? `AS${asnNum}` : undefined,
+        org: asn?.autonomous_system_organization ?? 'Unknown',
+        asn: asn?.autonomous_system_number ? `AS${asn.autonomous_system_number}` : undefined,
         confidence: city ? 'city' : 'country',
       };
     }
@@ -512,10 +518,11 @@ export function detectHomeAirports(
   sourceIps: string[],
   lookup: (ip: string) => GeoInfo | null = geoLookup,
 ): HomeAirport[] {
+  // IPv6 and country-only hits land on a country centroid, often far from home → fake VPN home.
   const valid = sourceIps
     .map((ip) => {
-      const geo = lookup(ip);
-      return geo ? { ip, ...geo } : null;
+      const geo = ip.includes(':') ? null : lookup(ip);
+      return geo?.confidence === 'city' ? { ip, ...geo } : null;
     })
     .filter((x): x is { ip: string } & GeoInfo => x !== null);
   if (valid.length === 0) return [];
@@ -523,7 +530,7 @@ export function detectHomeAirports(
   const clusters: (typeof valid)[] = [];
   for (const point of valid) {
     const hit = clusters.find(
-      (c) => haversineKm(point.lat, point.lng, c[0].lat, c[0].lng) < 100,
+      (c) => greatCircleKm(point.lat, point.lng, c[0].lat, c[0].lng) < 100,
     );
     if (hit) hit.push(point);
     else clusters.push([point]);
@@ -544,16 +551,6 @@ export function detectHomeAirports(
       source: 'lookup',
     };
   });
-}
-
-export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 // ── Privilege-split capture ────────────────────────────────────────────────

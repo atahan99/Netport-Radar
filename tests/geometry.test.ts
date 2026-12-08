@@ -38,6 +38,14 @@ describe('arcPoints', () => {
     // last point of a half arc is short of the destination
     expect(partial[16][1]).toBeLessThan(51);
   });
+
+  it('stays continuous across the dateline (Tokyo → San Francisco)', () => {
+    const pts = arcPoints(35.7, 139.7, 37.8, -122.4, 1, 48);
+    for (let i = 1; i < pts.length; i++) {
+      expect(Math.abs(pts[i][0] - pts[i - 1][0])).toBeLessThan(180);
+    }
+    expect(pts.at(-1)![0]).toBeCloseTo(-122.4 + 360, 5);
+  });
 });
 
 describe('greatCircleKm', () => {

@@ -1,9 +1,10 @@
 // server/capture-supervisor.ts
 // Keeps one capture process alive. A capture that dies (sleep/wake, interface
-// flap) is restarted once; a second death within 30s is declared dead. A
-// permission error stops restarts (retrying won't fix it). Intentional kills
-// (switch/stop) are told apart by process identity. Used by the inline path in
-// index.ts and by the root broker.
+// flap) is restarted once; a second death within 30s is declared dead and
+// retried every 30s (the interface may come back). A permission error stops
+// restarts (retrying won't fix it). Intentional kills (switch/stop) are told
+// apart by process identity. Used by the inline path in index.ts and by the
+// root broker.
 
 import type { ChildProcess } from 'child_process';
 
@@ -31,6 +32,7 @@ export function superviseCapture(
   let permissionDenied = false;
   let restartCount = 0;
   let lastRestart = 0;
+  let deadRetry: ReturnType<typeof setTimeout> | undefined;
 
   const onError = (msg: string) => {
     if (PERMISSION_RE.test(msg)) {
@@ -54,6 +56,11 @@ export function superviseCapture(
       const recent = now - lastRestart < DEAD_WINDOW_MS;
       if (recent && restartCount >= 1) {
         ev.dead();
+        deadRetry = setTimeout(() => {
+          if (p !== proc || stopped || permissionDenied) return;
+          lastRestart = Date.now(); // a retry that dies fast is dead again, without a "restarting" toast
+          spawn();
+        }, DEAD_WINDOW_MS);
         return;
       }
       restartCount = recent ? restartCount + 1 : 1;
@@ -70,12 +77,14 @@ export function superviseCapture(
     restart() {
       permissionDenied = false;
       restartCount = 0;
+      clearTimeout(deadRetry);
       const old = proc;
       spawn(); // reassign first so the old process's exit handler no-ops
       old?.kill();
     },
     stop() {
       stopped = true;
+      clearTimeout(deadRetry);
       proc?.kill();
     },
   };

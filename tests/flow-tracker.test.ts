@@ -102,6 +102,16 @@ describe('phase machine', () => {
     tracker.stop();
   });
 
+  it('a flight that opened with 0 bytes (taxi) moves to cruise when bytes arrive', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ host: 'x.com', length: 0 }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(opened(events)?.flight.phase).toBe('taxi');
+    tracker.ingest(pkt({ length: 100 }));
+    expect(events.filter((e) => e.event === 'phase').map((e) => e.event === 'phase' && e.phase)).toEqual(['cruise']);
+    tracker.stop();
+  });
+
   it('force-closes a stale flow after 120s of silence', async () => {
     const { events, tracker } = setup();
     tracker.ingest(pkt({ host: 'x.com' }));
@@ -367,6 +377,35 @@ describe('flow lookup (indexed findFlow)', () => {
     tracker.stop();
   });
 
+  it('remembers at most 64 parallel connections per flight', () => {
+    const { tracker } = setup();
+    for (let i = 0; i < 100; i++) tracker.ingest(pkt({ srcPort: 40000 + i, host: 'cdn.example.com', length: 10 }));
+    const byTuple = (tracker as unknown as { byTuple: Map<string, unknown> }).byTuple;
+    expect(byTuple.size).toBeLessThanOrEqual(65); // own tuple + 64 aliases
+    tracker.stop();
+  });
+
+  it('keeps accepting parallel connections after 64 by dropping the oldest', async () => {
+    const { events, tracker } = setup();
+    for (let i = 0; i < 100; i++) tracker.ingest(pkt({ srcPort: 40000 + i, host: 'cdn.example.com', length: 10 }));
+    tracker.ingest(pkt({ srcPort: 40099, length: 500 })); // newest connection, no SNI
+    await vi.advanceTimersByTimeAsync(2100);
+    const opens = events.filter((e) => e.event === 'opened');
+    expect(opens).toHaveLength(1);
+    tracker.stop();
+  });
+
+  it('a reused local port to a different host does not join the old flight', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 50000, dstIp: '1.2.3.4', host: 'a.cdn.com', length: 100 }));
+    tracker.ingest(pkt({ srcPort: 50123, dstIp: '1.2.3.4', host: 'a.cdn.com', length: 100 })); // alias
+    tracker.ingest(pkt({ srcPort: 50123, dstIp: '1.2.3.4', host: 'b.cdn.com', length: 300 })); // port reused
+    await vi.advanceTimersByTimeAsync(2100);
+    const hosts = events.filter((e) => e.event === 'opened').map((e) => e.flight.sni || e.flight.hostname);
+    expect(hosts.sort()).toEqual(['a.cdn.com', 'b.cdn.com']);
+    tracker.stop();
+  });
+
   it('merges connections on different local ports to the same SNI into one flight', async () => {
     const { events, tracker } = setup();
     tracker.ingest(pkt({ srcPort: 50000, host: 'cdn.example.com', length: 100 }));
@@ -378,7 +417,7 @@ describe('flow lookup (indexed findFlow)', () => {
     tracker.stop();
   });
 
-  it('absorbFlow removes the absorbed flow and merges its bytes into the keeper', async () => {
+  it('absorbFlow removes the absorbed flow, merges its bytes, and routes its tuple to the keeper', async () => {
     const { events, tracker } = setup();
     tracker.ingest(pkt({ srcPort: 50000, dstIp: '1.1.1.1', host: 'x.com', length: 100 })); // keeper
     tracker.ingest(pkt({ srcPort: 50001, dstIp: '5.6.7.8', length: 200 })); // literal-keyed, no SNI
@@ -401,10 +440,44 @@ describe('flow lookup (indexed findFlow)', () => {
     );
     expect(metric.filter((e) => e.id === keeperId).at(-1)?.patch.bytesTotal).toBe(350);
 
-    // the absorbed tuple is NOT repointed to the keeper — a new packet there starts a fresh flow
+    // the absorbed tuple now routes to the keeper — no third flight
     tracker.ingest(pkt({ srcPort: 50001, dstIp: '5.6.7.8', length: 10 }));
     await vi.advanceTimersByTimeAsync(2100);
-    expect(events.filter((e) => e.event === 'opened')).toHaveLength(3);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(2);
+    expect(tracker.snapshot().map((f) => [f.id, f.bytesTotal])).toEqual([[keeperId, 360]]);
+    tracker.stop();
+  });
+
+  it('a parallel connection whose SNI comes after its SYN stays one named flight', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 50000, host: 'x.com', length: 100 })); // conn A
+    await vi.advanceTimersByTimeAsync(300);
+    tracker.ingest(pkt({ srcPort: 50001, length: 60 })); // conn B SYN, no SNI
+    tracker.ingest(pkt({ srcPort: 50001, host: 'x.com', length: 500 })); // B ClientHello → absorbed into A
+    tracker.ingest(pkt({ srcPort: 50001, length: 1000 })); // rest of B
+    tracker.ingest(pkt({ srcPort: 50001, length: 1000 }));
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(1);
+    expect(tracker.snapshot().map((f) => [f.hostname, f.bytesTotal])).toEqual([['x.com', 2660]]);
+    tracker.stop();
+  });
+
+  it("a parallel connection's FIN does not land the shared flight; the keeper closing drops its aliases", async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 50000, host: 'x.com', length: 100 }));
+    tracker.ingest(pkt({ srcPort: 50001, host: 'x.com', length: 100 })); // joins by host key
+    tracker.ingest(pkt({ srcPort: 50001, length: 100 })); // no SNI → still the shared flight
+    tracker.ingest(pkt({ srcPort: 50001, tcpFin: true, length: 0 })); // B ends
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(events.filter((e) => e.event === 'phase')).toHaveLength(0);
+    expect(tracker.snapshot().map((f) => f.bytesTotal)).toEqual([300]);
+
+    tracker.ingest(pkt({ srcPort: 50000, tcpFin: true, length: 0 })); // A ends → descent → closed
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(1);
+    tracker.ingest(pkt({ srcPort: 50001, length: 10 })); // alias was unindexed → fresh flow
+    await vi.advanceTimersByTimeAsync(2100);
+    expect(events.filter((e) => e.event === 'opened')).toHaveLength(2);
     tracker.stop();
   });
 
@@ -497,6 +570,20 @@ describe('flow lookup (indexed findFlow)', () => {
     await vi.advanceTimersByTimeAsync(1300);
     expect(events.filter((e) => e.event === 'closed')).toHaveLength(1);
     expect(tracker.snapshot().map((f) => [f.hostname, f.bytesTotal])).toEqual([['x.com', 250]]);
+    tracker.stop();
+  });
+});
+
+describe('DoH reclassification', () => {
+  it('only reclassifies port 443 to a known resolver; DoT on 853 stays DoT', async () => {
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ srcPort: 50000, dstPort: 853, detectedProtocol: 'DoT', host: 'dns.google' }));
+    tracker.ingest(pkt({ srcPort: 50001, dstIp: '8.8.4.4', host: 'dns.google' }));
+    await vi.advanceTimersByTimeAsync(300);
+    const byPort = Object.fromEntries(
+      events.filter((e) => e.event === 'opened').map((e) => e.event === 'opened' && [e.flight.dstPort, e.flight.detectedProtocol]) as [number, string][],
+    );
+    expect(byPort).toEqual({ 853: 'DoT', 443: 'DoH' });
     tracker.stop();
   });
 });
@@ -699,6 +786,18 @@ describe('passive pin check', () => {
     b.tracker.ingest(pkt({ dstIp: '192.168.1.9', rttMs: 4 }));
     expect(geoPatches(b.events)).toHaveLength(0);
     b.tracker.stop();
+  });
+
+  it('a flow seen before the home location loads still gets checked once it does', async () => {
+    let homes: HomeAirport[] = [];
+    const { events, tracker } = setup({ getHomeAirports: () => homes });
+    await openFlow(tracker);
+    tracker.ingest(pkt({ rttMs: 4 })); // no home yet → check not spent
+    expect(geoPatches(events)).toHaveLength(0);
+    homes = [envHome()];
+    tracker.ingest(pkt({ rttMs: 4 }));
+    expect(geoPatches(events).map((p) => p.patch.geoCheck)).toEqual(['impossible']);
+    tracker.stop();
   });
 
   it('uses the home as of check time', async () => {

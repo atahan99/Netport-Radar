@@ -37,10 +37,11 @@ const OPTIONAL_PATCH_KEYS: Record<string, string> = {
   noDns: 'boolean',
 };
 
-// Home airports are drawn at lat/lng; drop entries without finite coordinates.
+// Home airports are drawn at lat/lng and labelled; drop entries the render loops can't use.
 function validHomeAirports(list: unknown[]): HomeAirport[] {
   return list.filter(
-    (a): a is HomeAirport => isObj(a) && isStr(a.id) && isNum(a.lat) && isNum(a.lng),
+    (a): a is HomeAirport =>
+      isObj(a) && isStr(a.id) && isStr(a.label) && isNum(a.lat) && isNum(a.lng) && typeof a.isVpn === 'boolean',
   );
 }
 

@@ -66,6 +66,7 @@ interface Flow {
   bpsBuckets: number[]; // rolling 3s window — ring of TICK_MS byte buckets
   bpsBucket: number; // absolute index of the newest bucket (floor(t / TICK_MS))
   geoChecked: boolean; // first finite rttMs already spent on the pin check
+  aliases: string[]; // other connections' tuples routed to this flow in byTuple (unindexed with it)
   ptrName?: string; // reverse DNS, kept even when SNI names the flight: CDN PTRs carry airport codes
   noDnsDecided: boolean;
   pin: { lat: number; lng: number; city: string; confidence: 'city' | 'country' | 'none' };
@@ -100,6 +101,9 @@ const NO_DNS_DELAY_MS = 5_000;
 
 const isEnding = (f: Flow) => f.finRst || f.closedAt !== undefined;
 const EVICTIONS_PER_TICK = 50;
+// Parallel connections remembered per flight (oldest dropped first), so spoofed
+// traffic can't grow the tuple index through one flight.
+const MAX_ALIASES = 64;
 
 export class FlowTracker {
   private evictionsThisTick = 0;
@@ -110,7 +114,7 @@ export class FlowTracker {
   private byTuple = new Map<string, Flow>(); // literal 5-tuple of flow.flight
   private byHost = new Map<string, Flow>(); // host-form storage key (flowKey with host)
   private timer: ReturnType<typeof setInterval>;
-  private dnsIps = new LRUCache<string, true>({ max: 5000, ttl: 30 * 60_000 });
+  private dnsIps = new LRUCache<string, true>({ max: 5000, ttl: 24 * 3600_000 });
   private startedAt = Date.now();
 
   constructor(private opts: FlowTrackerOpts) {
@@ -152,6 +156,7 @@ export class FlowTracker {
     const tk = this.tupleKey(flow.flight);
     if (this.byTuple.get(tk) === flow) this.byTuple.delete(tk);
     if (this.byHost.get(flow.storageKey) === flow) this.byHost.delete(flow.storageKey);
+    for (const a of flow.aliases) if (this.byTuple.get(a) === flow) this.byTuple.delete(a);
   }
 
   private findFlow(
@@ -165,7 +170,17 @@ export class FlowTracker {
     // Literal 5-tuple wins — FIN/RST and data packets without SNI must stay on-session.
     const tuple = `${localIp}:${localPort}>${remoteIp}:${remotePort}:${proto}`;
     const literal = this.byTuple.get(tuple);
-    if (literal) return { key: literal.storageKey, flow: literal };
+    if (literal) {
+      // A reused local port can hit a closed parallel connection's alias; a
+      // different host name on it means a new connection, not this flight.
+      const h = canonicalHost(host, remoteIp);
+      const i = h ? literal.aliases.indexOf(tuple) : -1;
+      if (i < 0 || h === canonicalHost(literal.flight.sni || literal.flight.hostname, literal.flight.dstIp)) {
+        return { key: literal.storageKey, flow: literal };
+      }
+      literal.aliases.splice(i, 1);
+      this.byTuple.delete(tuple);
+    }
 
     const key = this.flowKey(localIp, localPort, remoteIp, remotePort, proto, host);
     const direct = this.flows.get(key);
@@ -187,6 +202,17 @@ export class FlowTracker {
       if (byHost && !isEnding(byHost)) return { key: byHost.storageKey, flow: byHost };
     }
     return { key, flow: undefined };
+  }
+
+  // Oldest alias goes first: its connection has most likely ended, and a long-lived
+  // flight must keep accepting new parallel connections.
+  private addAlias(flow: Flow, tuple: string): void {
+    if (flow.aliases.length >= MAX_ALIASES) {
+      const old = flow.aliases.shift()!;
+      if (this.byTuple.get(old) === flow) this.byTuple.delete(old);
+    }
+    this.byTuple.set(tuple, flow);
+    flow.aliases.push(tuple);
   }
 
   private absorbFlow(keep: Flow, absorb: Flow, absorbKey: string): void {
@@ -216,9 +242,9 @@ export class FlowTracker {
       keep.processResolved = true;
     }
     this.flows.delete(absorbKey);
-    // The absorbed tuple is NOT repointed to the keeper — a later packet on
-    // that tuple starts a fresh flow.
     this.unindexFlow(absorb);
+    // Later packets on the absorbed connection (no SNI) keep feeding the keeper.
+    for (const t of [this.tupleKey(a), ...absorb.aliases]) this.addAlias(keep, t);
     if (absorb.opened) {
       this.opts.onEvent({
         event: 'closed',
@@ -331,6 +357,9 @@ export class FlowTracker {
     if (flow.closedAt) return; // ignore packets after close
 
     const f = flow.flight;
+    const tuple = `${localIp}:${localPort}>${remoteIp}:${remotePort}:${p.protocol}`;
+    // Another connection joined by host key: its SNI-less packets must find this flow too.
+    if (!this.byTuple.has(tuple)) this.addAlias(flow, tuple);
     if (p.isIPv6) f.isIPv6 = true;
     if (out) f.bytesTx += p.length;
     else f.bytesRx += p.length;
@@ -339,7 +368,8 @@ export class FlowTracker {
     flow.lastPacketAt = now;
     this.advanceBpsRing(flow, now);
     flow.bpsBuckets[flow.bpsBucket % BPS_BUCKET_COUNT] += p.length;
-    if (p.tcpFin || p.tcpRst) flow.finRst = true;
+    // Only the flow's own connection ending lands it — a parallel one closing must not.
+    if ((p.tcpFin || p.tcpRst) && tuple === this.tupleKey(f)) flow.finRst = true;
     if (p.pid && p.procName && !flow.pktProc) flow.pktProc = { pid: p.pid, name: p.procName };
     if (p.host && !flow.hostnameResolved) {
       f.hostname = p.host;
@@ -351,8 +381,8 @@ export class FlowTracker {
       this.recheckGeo(flow);
     }
     if (p.rttMs !== undefined && !flow.geoChecked) this.checkGeo(flow, p.rttMs);
-    // data resumes → back to cruise
-    if (flow.opened && f.phase === 'hold') this.setPhase(flow, 'cruise');
+    // data resumes (or first bytes after a 0-byte open) → cruise
+    if (flow.opened && f.bytesTotal > 0 && (f.phase === 'hold' || f.phase === 'taxi')) this.setPhase(flow, 'cruise');
   }
 
   // One-shot: compare the GeoIP pin with the handshake RTT. A flow that can't
@@ -360,9 +390,9 @@ export class FlowTracker {
   private checkGeo(flow: Flow, rttMs: number): void {
     const f = flow.flight;
     if (f.isLan || !Number.isFinite(rttMs) || rttMs <= 0) return;
-    flow.geoChecked = true;
     const home = this.resolveHome(f.srcIp);
-    if (!home) return;
+    if (!home) return; // home not loaded yet (startup) — keep the check for a later RTT
+    flow.geoChecked = true;
     const res = checkPin({ lat: home.lat, lng: home.lng, source: home.source ?? 'lookup' }, flow.pin, rttMs, flow.ptrName, f.sni);
     if (!res) return;
     f.rttMs = Math.round(rttMs * 10) / 10;
@@ -545,6 +575,7 @@ export class FlowTracker {
       bpsBuckets: new Array<number>(BPS_BUCKET_COUNT).fill(0),
       bpsBucket: Math.floor(now / TICK_MS),
       geoChecked: false,
+      aliases: [],
       noDnsDecided: false,
       pin: { lat: dstLat, lng: dstLng, city, confidence: geoConfidence },
     };
@@ -597,7 +628,7 @@ export class FlowTracker {
   // SNI/hostname revealed a known DoH resolver → it's DNS traffic, not HTTPS.
   private maybeReclassifyDoH(flow: Flow): void {
     const f = flow.flight;
-    if (f.detectedProtocol === 'DoH') return;
+    if (f.detectedProtocol === 'DoH' || f.dstPort !== 443) return; // ping, DoT, plain DNS to a resolver aren't DoH
     const host = (f.sni || f.hostname || '').toLowerCase();
     if (!DOH_HOSTS.has(host)) return;
     f.detectedProtocol = 'DoH';
@@ -625,10 +656,7 @@ export class FlowTracker {
 
       // closed flows: clean up after TTL
       if (flow.closedAt) {
-        if (now - flow.closedAt > CLOSED_TTL_MS) {
-          this.unindexFlow(flow); // no-op (unindexed at close) — kept for safety
-          this.flows.delete(key);
-        }
+        if (now - flow.closedAt > CLOSED_TTL_MS) this.flows.delete(key);
         continue;
       }
 

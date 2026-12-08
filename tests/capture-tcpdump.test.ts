@@ -47,6 +47,17 @@ describe('parseTcpdumpLine (no -q: Flags visible)', () => {
     expect(p!.protocol).toBe('UDP');
     expect(p!.detectedProtocol).toBe('DNS');
     expect(p!.dstPort).toBe(53);
+    expect(p!.length).toBe(28);
+  });
+
+  it('portless ESP line keeps the full IPv4 address (no last-octet port)', () => {
+    const p = parseTcpdumpLine('IP 192.168.1.5 > 203.0.113.9: ESP(spi=0x0badf00d,seq=0x1), length 120', LOCAL);
+    expect(p!.srcIp).toBe('192.168.1.5');
+    expect(p!.dstIp).toBe('203.0.113.9');
+    expect(p!.srcPort).toBe(0);
+    expect(p!.dstPort).toBe(0);
+    expect(p!.direction).toBe('outbound');
+    expect(p!.length).toBe(120);
   });
 
   it('ICMP echo (portless) → ICMP with ports 0, not dropped', () => {

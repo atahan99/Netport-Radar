@@ -90,6 +90,7 @@ export function verifyClient(
 }
 
 const EXPORT_DEADLINE_MS = 60_000;
+const MAX_CLIENTS = 16;
 
 export class WsHub {
   private wss: WebSocketServer;
@@ -101,7 +102,7 @@ export class WsHub {
   // Export frame still draining. A Set, not per-socket: one export at a time in the
   // whole hub, so clients that never read can't each pin ~80 MB.
   private exporting = new Set<WebSocket>();
-  onClient: ((msg: ClientMessage, reply: (m: ServerMessage) => void) => void) | null = null;
+  onClient: ((msg: ClientMessage, reply: (m: ServerMessage) => void, client: WebSocket) => void) | null = null;
 
   constructor(
     port: number,
@@ -116,7 +117,7 @@ export class WsHub {
       // Refuse everyone until markReady(): under sudo the hub starts while the
       // process is still root, and nothing should be served before the drop.
       verifyClient: (info: { origin?: string; req: IncomingMessage }) =>
-        this.ready && verifyClient(opts, info),
+        this.ready && this.wss.clients.size < MAX_CLIENTS && verifyClient(opts, info),
     });
     // Belt-and-suspenders: the preflight in index.ts catches a busy port, but
     // guard the 'error' event too so a late EADDRINUSE can't crash uncaught.
@@ -136,8 +137,10 @@ export class WsHub {
       ws.on('message', (data) => {
         const msg = parseClientMessage(data.toString());
         if (!msg) return;
+        // Refuse before onClient builds the (up to ~80 MB) export string.
+        if (msg.type === 'export' && this.rejectBusyExport(ws)) return;
         try {
-          this.onClient?.(msg, (reply) => this.sendTo(ws, reply));
+          this.onClient?.(msg, (reply) => this.sendTo(ws, reply), ws);
         } catch (e) {
           // A handler bug must not take the whole capture server down.
           console.error('[ws] client message handler failed:', e);
@@ -233,15 +236,7 @@ export class WsHub {
   // silently dropped; a client already behind or mid-export gets an explicit error.
   private sendExport(ws: WebSocket, data: string): void {
     if (ws.readyState !== WebSocket.OPEN) return;
-    if (this.exporting.size > 0 || ws.bufferedAmount > WS_SKIP_BUFFERED) {
-      const busy: ServerMessage = {
-        type: 'error',
-        code: 'export_busy',
-        message: 'Export not sent: the connection is busy. Try again in a moment.',
-      };
-      ws.send(JSON.stringify(busy));
-      return;
-    }
+    if (this.rejectBusyExport(ws)) return;
     this.exporting.add(ws);
     // A client that stops reading must not pin the frame forever.
     const deadline = setTimeout(() => this.exporting.has(ws) && ws.terminate(), EXPORT_DEADLINE_MS);
@@ -250,6 +245,19 @@ export class WsHub {
       clearTimeout(deadline);
       this.exporting.delete(ws);
     });
+  }
+
+  // Sent directly, not via push(): push would hold or skip it for exactly the
+  // clients this is for (behind, or mid-export).
+  private rejectBusyExport(ws: WebSocket): boolean {
+    if (this.exporting.size === 0 && ws.bufferedAmount <= WS_SKIP_BUFFERED) return false;
+    const busy: ServerMessage = {
+      type: 'error',
+      code: 'export_busy',
+      message: 'Export not sent: the connection is busy. Try again in a moment.',
+    };
+    ws.send(JSON.stringify(busy));
+    return true;
   }
 
   private broadcast(msg: ServerMessage): void {

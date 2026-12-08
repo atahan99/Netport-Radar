@@ -23,13 +23,13 @@ function hslToHex(h: number, s: number, l: number): string {
 }
 
 /** FR24 altitude ramp: 0 = ground (amber) → 1 = cruise apex (blue-violet). */
-export function altitudeHex(t: number): string {
+function altitudeHex(t: number): string {
   const k = Math.max(0, Math.min(1, t));
   return hslToHex(45 + k * 215, 85, 55);
 }
 
 /** Altitude fraction (0..1) at arc-progress `t` — matches the arc's sin profile. */
-export function altitudeAt(t: number): number {
+function altitudeAt(t: number): number {
   return Math.sin(Math.max(0, Math.min(1, t)) * Math.PI);
 }
 

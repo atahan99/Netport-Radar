@@ -57,7 +57,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 // Text (not color alone) so the verdict is readable without seeing the map.
 function geoCheckText(f: Flight): string {
   if (!f.geoCheck || f.rttMs === undefined)
-    return f.protocol === 'TCP' ? 'Location not checked yet' : 'Location not checked (UDP/QUIC)';
+    return f.protocol === 'TCP' ? 'Location not checked yet' : `Location not checked (${f.protocol} has no handshake to time)`;
   const rtt = `RTT ${f.rttMs} ms`;
   if (f.geoCheck === 'ok') return `✓ ${rtt} — location consistent`;
   if (f.geoCheck === 'moved') {

@@ -180,9 +180,12 @@ export default function MetricsStrip() {
       const next = new Map<string, { tx: number; rx: number }>();
       let upDelta = 0;
       let downDelta = 0;
+      const now = Date.now();
       for (const f of flights) {
         next.set(f.id, { tx: f.bytesTx, rx: f.bytesRx });
-        const p = prev.get(f.id);
+        // A flow first seen this tick counts from zero if it just started (a short burst
+        // can open and finish within one tick); older ones (e.g. a reconnect snapshot) don't.
+        const p = prev.get(f.id) ?? (f.startedAt > now - 1000 ? { tx: 0, rx: 0 } : undefined);
         if (p) {
           upDelta += Math.max(0, f.bytesTx - p.tx);
           downDelta += Math.max(0, f.bytesRx - p.rx);

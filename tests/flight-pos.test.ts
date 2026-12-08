@@ -23,4 +23,11 @@ describe('flightWorldPos', () => {
     expect(mid.alt).toBeGreaterThan(start.alt);
     expect(mid.baseLng).toBeLessThan(29);
   });
+
+  it('keeps lat within ±90 when the orbit offset crosses a pole', () => {
+    const f = makeFlight({ isLan: true, phase: 'cruise' });
+    for (let t = 0; t < 10_000; t += 250) {
+      expect(Math.abs(flightWorldPos(f, { ...HOME, lat: 89.9 }, t, 0.5).lat)).toBeLessThanOrEqual(90);
+    }
+  });
 });

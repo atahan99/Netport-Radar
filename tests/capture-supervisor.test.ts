@@ -36,7 +36,7 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('superviseCapture', () => {
-  it('restarts once, then declares the capture dead on a second quick death', () => {
+  it('restarts once, declares dead on a second quick death, then retries every 30s', () => {
     const { procs, calls } = setup();
     procs[0].emit('exit');
     expect(calls).toEqual(['restarting']);
@@ -44,7 +44,21 @@ describe('superviseCapture', () => {
     expect(procs).toHaveLength(2);
     procs[1].emit('exit');
     expect(calls).toEqual(['restarting', 'dead']);
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(29_000);
+    expect(procs).toHaveLength(2);
+    vi.advanceTimersByTime(1000);
+    expect(procs).toHaveLength(3);
+    procs[2].emit('exit'); // the retry dies at once: dead again, no "restarting" toast
+    expect(calls).toEqual(['restarting', 'dead', 'dead']);
+  });
+
+  it('stop() cancels the 30s dead retry', () => {
+    const { sup, procs } = setup();
+    procs[0].emit('exit');
+    vi.advanceTimersByTime(2000);
+    procs[1].emit('exit');
+    sup.stop();
+    vi.advanceTimersByTime(60_000);
     expect(procs).toHaveLength(2);
   });
 

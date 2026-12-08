@@ -27,11 +27,7 @@ export function resolveDropTarget(): DropTarget | null {
 export function dropPrivileges(target: DropTarget): void {
   try {
     process.setgid?.(target.gid);
-    try {
-      process.setgroups?.([target.gid]); // shed supplementary groups (e.g. wheel)
-    } catch {
-      /* non-fatal on some platforms */
-    }
+    process.setgroups?.([target.gid]); // shed supplementary groups (e.g. wheel)
     process.setuid?.(target.uid); // must be last — can't change gid after
     // sudo may leave HOME=/root; decoders (tshark prefs) need the user's own.
     const me = os.userInfo();
@@ -55,6 +51,12 @@ export function assertPrivilegesDropped(brokered: boolean): void {
   console.log(`[security] effective uid=${uid}${brokered ? ' (brokered; capture in root child)' : ''}`);
   if (brokered && uid === 0) {
     console.error('[security] still root after the privilege drop — exiting.');
+    process.exit(1);
+  }
+  // dropPrivileges set the groups to [gid] (Node may list the egid too, so compare to that).
+  const groups = process.getgroups?.() ?? [];
+  if (brokered && groups.some((g) => g !== process.getegid?.())) {
+    console.error(`[security] supplementary groups not shed after the privilege drop (${groups.join(',')}) — exiting.`);
     process.exit(1);
   }
 }

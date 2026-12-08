@@ -14,7 +14,7 @@ import { arcProgressLive, STORE_PUSH_MS } from '@/lib/anim';
 import { CRUISE_MS, CRUISE_TARGET, DESCENT_MS, LANDED_TTL_MS, MAX_LANDED } from '@/config';
 import { downloadFile } from '@/lib/utils';
 import { useTracerouteStore } from '@/store/traceroute';
-import { LiveState, parseServerMessage, type LiveFlight } from '@/lib/live-state';
+import { LiveState, isFlight, parseServerMessage, type LiveFlight } from '@/lib/live-state';
 
 // Control handle — live while the socket is open so the UI (MetricsStrip) can
 // request an interface switch / log export.
@@ -56,10 +56,13 @@ export function useLiveFlights(enabled: boolean): void {
     let pushPending = false; // force an immediate store push (membership/phase change)
     let closed = false;
 
-    const resetFlights = () => {
-      // Landed flights aren't in the server's snapshot; retire them so session stats keep them.
-      useFlightsStore.getState().retire(flights.filter((f) => f.phase === 'landed'));
+    // keep: snapshot id → startedAt (ids repeat after a server restart, start times don't)
+    const resetFlights = (keep: Map<string, number>) => {
+      // Flights the server no longer tracks (landed, or finished while we were disconnected)
+      // won't come back in the snapshot; retire them so session stats keep them.
+      useFlightsStore.getState().retire(flights.filter((f) => f.phase === 'landed' || keep.get(f.id) !== f.startedAt));
       state.clear();
+      useTracerouteStore.getState().reset(); // callsign ids repeat after a server restart
       arcProgressLive.clear();
       useFlightsStore.getState().selectFlight(null); // ids may collide after a server restart
       pushPending = true;
@@ -130,7 +133,7 @@ export function useLiveFlights(enabled: boolean): void {
         if (msg.type === 'init') {
           // Authoritative snapshot: drop whatever we had (stale after an outage,
           // or colliding ids after a server restart) and start from the server's.
-          resetFlights();
+          resetFlights(new Map(msg.flights.filter(isFlight).map((f) => [f.id, f.startedAt])));
           state.seed(msg.flights, now);
           setHomeAirports(msg.homeAirports);
           backend.setBackend(msg.backend);
@@ -139,8 +142,12 @@ export function useLiveFlights(enabled: boolean): void {
           setHomeAirports(msg.homeAirports);
         } else if (msg.type === 'batch') {
           for (const e of msg.events) if (state.apply(e, now)) pushPending = true;
+          // A new flight means capture works again (the supervisor retries a dead capture).
+          if (useBackendStore.getState().error?.code === 'capture_dead' && msg.events.some((e) => e?.event === 'opened')) {
+            backend.setError(null);
+          }
         } else if (msg.type === 'reset') {
-          resetFlights();
+          resetFlights(new Map());
         } else if (msg.type === 'traceroute_result') {
           useTracerouteStore.getState().finish(msg);
         } else if (msg.type === 'log') {

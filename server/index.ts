@@ -9,11 +9,11 @@ import { lookup } from 'dns/promises';
 import { writeFileSync, mkdirSync, existsSync, statSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { join } from 'path';
-import type { BackendInfo, HomeAirport } from '../src/types';
+import type { BackendInfo, ClientMessage, HomeAirport } from '../src/types';
+import { greatCircleKm } from '../src/lib/interpolate';
 import {
   detectBackend,
   detectHomeAirports,
-  haversineKm,
   startCapture,
   startDecoder,
   resolvedPath,
@@ -209,7 +209,7 @@ async function main(): Promise<void> {
     }
     for (const d of detectHomeAirports([...sourceIpHits.keys()])) {
       if (homes.length >= 3) break;
-      if (haversineKm(d.lat, d.lng, homes[0].lat, homes[0].lng) > 100) {
+      if (greatCircleKm(d.lat, d.lng, homes[0].lat, homes[0].lng) > 100) {
         const label = /\(VPN\)$/.test(d.label) ? d.label : `${d.label} (VPN)`;
         homes.push({ ...d, id: `vpn-${homes.length}`, isVpn: true, label });
       }
@@ -399,23 +399,36 @@ async function main(): Promise<void> {
   ws.markReady();
 
   // Control messages are cheap to send and expensive to serve (capture
-  // restart + a geolocation request; a 200k-line export). One of each per 2s.
-  const lastControl = { export: 0, switch_iface: 0, traceroute: 0 };
-  ws.onClient = (msg, reply) => {
+  // restart + a geolocation request; a 200k-line export). One of each per 2s,
+  // per connection, so one spamming client can't starve the others. Traceroute
+  // is one-at-a-time hub-wide anyway; an export build blocks the event loop and
+  // a switch changes global state, so those two share one hub-wide throttle.
+  const lastControlBy = new WeakMap<object, Record<ClientMessage['type'], number>>();
+  const sharedControl: Record<ClientMessage['type'], number> = { export: 0, switch_iface: 0, traceroute: 0 };
+  ws.onClient = (msg, reply, client) => {
     const now = Date.now();
+    let lastControl = lastControlBy.get(client);
+    if (!lastControl) lastControlBy.set(client, (lastControl = { export: 0, switch_iface: 0, traceroute: 0 }));
+    if (msg.type === 'switch_iface') {
+      // Validate first: a no-op or bad switch must not use up everyone's slot.
+      if (msg.iface === iface) return;
+      if (!getInterfaces().includes(msg.iface)) {
+        reply({ type: 'error', code: 'bad_iface', message: `Unknown interface "${msg.iface.slice(0, 32)}"` });
+        return;
+      }
+    }
+    if (msg.type === 'switch_iface' || msg.type === 'export') lastControl = sharedControl;
     if (now - lastControl[msg.type] < 2000) {
       if (msg.type === 'traceroute') reply({ type: 'traceroute_result', id: msg.id, hops: [], error: 'busy' });
+      if (msg.type === 'export') {
+        reply({ type: 'error', code: 'export_busy', message: 'Export not sent: the connection is busy. Try again in a moment.' });
+      }
       return;
     }
     lastControl[msg.type] = now;
     if (msg.type === 'export') {
       reply({ type: 'log', ndjson: exportNdjson() });
-    } else if (msg.type === 'switch_iface' && msg.iface !== iface) {
-      // Interface names come over the wire — only accept ones that exist.
-      if (!getInterfaces().includes(msg.iface)) {
-        reply({ type: 'error', code: 'bad_iface', message: `Unknown interface "${msg.iface.slice(0, 32)}"` });
-        return;
-      }
+    } else if (msg.type === 'switch_iface') {
       console.log(`[iface] switching to ${msg.iface}`);
       tracker.clear();
       resetLog();

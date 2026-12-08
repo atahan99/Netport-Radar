@@ -260,7 +260,10 @@ export default function MapView() {
               properties: { color: f.liveryColor },
               geometry: {
                 type: 'LineString',
-                coordinates: [[pos.lng, pos.lat] as [number, number], ...full.slice(idx)],
+                coordinates: [
+                  [pos.lng + Math.round((full[idx][0] - pos.lng) / 360) * 360, pos.lat] as [number, number],
+                  ...full.slice(idx),
+                ],
               },
             });
           }

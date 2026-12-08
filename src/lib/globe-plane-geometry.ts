@@ -199,10 +199,34 @@ function buildGeometries(type: AircraftType): THREE.BufferGeometry[] {
   }
 }
 
+// three-globe disposes every geometry/material of a removed object; resources
+// shared by many planes ignore that so survivors don't force GPU re-uploads.
+// releaseShared() really frees them when the globe unmounts.
+const sharedSet = new Set<THREE.BufferGeometry | THREE.Material>();
+export function shared<T extends THREE.BufferGeometry | THREE.Material>(x: T): T {
+  sharedSet.add(x);
+  x.dispose = () => {};
+  return x;
+}
+export function realDispose(x: THREE.BufferGeometry | THREE.Material): void {
+  sharedSet.delete(x);
+  if (x instanceof THREE.Material) THREE.Material.prototype.dispose.call(x);
+  else THREE.BufferGeometry.prototype.dispose.call(x);
+}
+// Fires the dispose event so a dead renderer drops its listeners; the objects stay
+// cached and the next renderer re-uploads them.
+export function releaseShared(): void {
+  for (const x of [...sharedSet]) {
+    realDispose(x);
+    sharedSet.add(x);
+  }
+}
+
 export function getGeometries(type: AircraftType): THREE.BufferGeometry[] {
   let g = geoCache.get(type);
   if (!g) {
     g = buildGeometries(type);
+    for (const x of g) shared(x);
     geoCache.set(type, g);
   }
   return g;

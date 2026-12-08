@@ -73,7 +73,9 @@ export function arcPoints(
   const out: [number, number][] = [];
   for (let i = 0; i <= steps; i++) {
     const t = (i / steps) * end;
-    const [lat, lng] = toLatLng(slerp(a, b, t));
+    const [lat, raw] = toLatLng(slerp(a, b, t));
+    // Unwrap against the previous sample so dateline crossings stay continuous for MapLibre.
+    const lng = out.length ? raw + Math.round((out[out.length - 1][0] - raw) / 360) * 360 : raw;
     out.push([lng, lat]);
   }
   return out;
