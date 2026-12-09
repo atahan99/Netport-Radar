@@ -6,8 +6,8 @@ import * as dns from 'dns/promises';
 import geoip from 'geoip-lite';
 import { open as openMmdb, type Reader, type CityResponse, type AsnResponse } from 'maxmind';
 import { LRUCache } from 'lru-cache';
-import type { HomeAirport } from '../src/types';
-import { greatCircleKm } from '../src/lib/interpolate';
+import type { HomeAirport } from '../src/types.ts';
+import { greatCircleKm } from '../src/lib/interpolate.ts';
 
 // ── GeoIP + reverse DNS ────────────────────────────────────────────────────
 const dnsCache = new LRUCache<string, string>({ max: 2000, ttl: 1000 * 60 * 30 });

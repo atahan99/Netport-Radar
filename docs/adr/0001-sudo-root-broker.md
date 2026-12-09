@@ -63,7 +63,7 @@ What the broker buys:
 
 What it costs:
 
-- Under `sudo`, `npm`, `tsx` and every module `server/index.ts` imports run as
+- Under `sudo`, `npm` and every module `server/index.ts` imports run as
   root until the drop. A compromised dependency gets root at startup.
 - Root runs the capturer binary. If that binary or a directory above it is
   writable by a non-root account (Homebrew on Apple Silicon), anything running

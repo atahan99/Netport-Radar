@@ -1,6 +1,6 @@
-import { greatCircleKm } from '../src/lib/interpolate';
-import type { HomeSource } from '../src/types';
-import { airportsInNames, type Airport } from './airports';
+import { greatCircleKm } from '../src/lib/interpolate.ts';
+import type { HomeSource } from '../src/types.ts';
+import { airportsInNames, type Airport } from './airports.ts';
 
 export type { HomeSource };
 export type GeoCheck = 'ok' | 'moved' | 'impossible';

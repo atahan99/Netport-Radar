@@ -56,7 +56,7 @@ dissects as root. It is an explicit opt-out and the server logs a warning.
 These are known and documented, and reports about them are not treated as
 vulnerabilities unless they show a way past the stated limit.
 
-- Under sudo, `npm`, `tsx` and every module that `server/index.ts` imports
+- Under sudo, `npm` and every module that `server/index.ts` imports
   (including `ws`, `geoip-lite`, `maxmind` and `lru-cache`) load and run as
   root until the privilege drop. A compromised dependency gets root at
   startup. Inline mode avoids this.

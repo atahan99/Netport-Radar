@@ -19,4 +19,4 @@ if [ "$(status NoNewPrivs)" = 1 ]; then
   exit 1
 fi
 
-exec node --import tsx server/index.ts "$@"
+exec node server/index.ts "$@"

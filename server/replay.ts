@@ -6,8 +6,8 @@
 
 import { spawnSync } from 'child_process';
 import { closeSync, openSync } from 'fs';
-import { TICK_MS } from './config';
-import { parseCounters, parseTsharkLine, processInfoSupported, tsharkOutputArgs, tsharkPath, type RawPacket } from './capture';
+import { TICK_MS } from './config.ts';
+import { parseCounters, parseTsharkLine, processInfoSupported, tsharkOutputArgs, tsharkPath, type RawPacket } from './capture.ts';
 
 export interface TimedPacket {
   t: number; // frame.time_epoch, ms

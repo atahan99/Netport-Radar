@@ -57,5 +57,5 @@ LABEL org.opencontainers.image.source="https://github.com/atahan99/Netport-Radar
 USER node
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:8080/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-# Checks the capabilities, then execs `node --import tsx server/index.ts`.
+# Checks the capabilities, then execs `node server/index.ts`.
 ENTRYPOINT ["netport-entrypoint"]

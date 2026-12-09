@@ -3,7 +3,7 @@
 // Side-effect free (priv-broker.ts registers IPC handlers on import).
 
 import { basename, resolve } from 'path';
-import type { CaptureBackend } from './capture-raw';
+import type { CaptureBackend } from './capture-raw.ts';
 
 export const IFACE_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 // What makeSockPath produces. The broker (root) connects here and removes the

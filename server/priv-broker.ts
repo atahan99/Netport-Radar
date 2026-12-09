@@ -13,11 +13,11 @@
 import net from 'net';
 import * as os from 'os';
 import type { ChildProcess } from 'child_process';
-import { startRawCapture, binaryTrust, type CaptureBackend } from './capture-raw';
-import { superviseCapture } from './capture-supervisor';
-import { IFACE_RE, validateBrokerInit, keepSocketOwner } from './broker-protocol';
-import { removeSockDir } from './pcap-socket';
-import { startProcessPolling, noteLookupMiss, type ProcEntry } from './process-names';
+import { startRawCapture, binaryTrust, type CaptureBackend } from './capture-raw.ts';
+import { superviseCapture } from './capture-supervisor.ts';
+import { IFACE_RE, validateBrokerInit, keepSocketOwner } from './broker-protocol.ts';
+import { removeSockDir } from './pcap-socket.ts';
+import { startProcessPolling, noteLookupMiss, type ProcEntry } from './process-names.ts';
 
 export type BrokerOut =
   | { t: 'proc'; entries: [string, ProcEntry][] }

@@ -2,8 +2,8 @@
 // Decides what a client control message does: validation, rate limits and the
 // reply. The side effects themselves are passed in by index.ts.
 
-import type { ClientMessage, ServerMessage } from '../src/types';
-import type { TracerouteResult } from './traceroute';
+import type { ClientMessage, ServerMessage } from '../src/types.ts';
+import type { TracerouteResult } from './traceroute.ts';
 
 export interface ControlDeps {
   replay: boolean; // NETPORT_PCAP: there is no interface to switch

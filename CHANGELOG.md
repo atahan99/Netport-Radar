@@ -40,6 +40,16 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
   `traceroute`) moved from `main()` to `server/control.ts` and has unit tests
   for its rate limits and replies. No behaviour change.
 
+### Security
+- Under sudo, a root process stayed attached to the unprivileged server after
+  the privilege drop. The TypeScript runner (`tsx`) started an esbuild helper
+  while the server was still root, and the dropped server kept the pipe that
+  controls it. That helper can write files, so a compromised server process
+  may have been able to write as root. No exploit was attempted. The server
+  now runs on Node's built-in type stripping: `tsx` and its helper are gone
+  from the run path, and CI fails if any root process other than the broker
+  and `dumpcap` exists after the drop. Node 22.18 or newer is required.
+
 ### Fixed
 - The 3D globe drew land in the theme's water colour and oceans in its land
   colour. It now matches the 2D map.

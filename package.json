@@ -6,23 +6,23 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "scripts": {
     "dev": "vite",
     "dev:demo": "VITE_DEMO=1 vite",
     "build": "tsc -b && vite build",
-    "server": "node --import tsx server/index.ts",
-    "dev:server": "tsx watch server/index.ts",
-    "start": "vite build && SERVE_DIST=1 node --import tsx server/index.ts",
-    "serve": "SERVE_DIST=1 node --import tsx server/index.ts",
+    "server": "node server/index.ts",
+    "dev:server": "node --watch server/index.ts",
+    "start": "vite build && SERVE_DIST=1 node server/index.ts",
+    "serve": "SERVE_DIST=1 node server/index.ts",
     "typecheck:server": "tsc -p tsconfig.server.json",
-    "bench": "node --import tsx server/bench.ts",
+    "bench": "node server/bench.ts",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "tsc -b && tsc -p tsconfig.server.json && eslint . && vitest run",
-    "replay": "tsx server/scripts/replay.ts",
+    "replay": "node server/scripts/replay.ts",
     "preview": "vite preview",
     "test:e2e": "playwright test"
   },
@@ -42,7 +42,6 @@
     "react-globe.gl": "^2.38.0",
     "tailwind-merge": "^3.7.3",
     "three": "^0.187.0",
-    "tsx": "^4.23.15",
     "ws": "^8.23.1",
     "zustand": "^5.1.0"
   },

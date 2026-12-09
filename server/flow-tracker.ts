@@ -4,13 +4,13 @@
 // client animates arcProgress.
 
 import { LRUCache } from 'lru-cache';
-import type { Flight, FlightEvent, FlightPhase, HomeAirport } from '../src/types';
-import { classify } from '../src/lib/classify';
-import { liveryColor, normalizeProcess } from '../src/lib/livery';
-import type { RawPacket } from './capture';
-import { geoLookup, resolveHostname } from './geo';
-import { lookupProcess } from './process-names';
-import { checkPin, type PinCheck } from './geo-check';
+import type { Flight, FlightEvent, FlightPhase, HomeAirport } from '../src/types.ts';
+import { classify } from '../src/lib/classify.ts';
+import { liveryColor, normalizeProcess } from '../src/lib/livery.ts';
+import type { RawPacket } from './capture.ts';
+import { geoLookup, resolveHostname } from './geo.ts';
+import { lookupProcess } from './process-names.ts';
+import { checkPin, type PinCheck } from './geo-check.ts';
 import {
   DNS_HOLD_MS,
   HOLD_IDLE_MS,
@@ -22,7 +22,7 @@ import {
   MAX_FLOWS,
   MAX_PTR_INFLIGHT,
   MAX_BEACON_KEYS,
-} from './config';
+} from './config.ts';
 import {
   isLoopback,
   isMulticast,
@@ -33,7 +33,7 @@ import {
   flagEmoji,
   ipv6Prefix64,
   canonicalHost,
-} from './net-utils';
+} from './net-utils.ts';
 
 // DoH can't be seen by DPI: the DNS lives inside TLS, so frame.protocols shows
 // only tls/http2 and the flow is detected as HTTPS. When the SNI/hostname is a
@@ -146,7 +146,10 @@ export class FlowTracker {
   private now: () => number;
   private startedAt: number;
 
-  constructor(private opts: FlowTrackerOpts) {
+  private opts: FlowTrackerOpts;
+
+  constructor(opts: FlowTrackerOpts) {
+    this.opts = opts;
     this.now = opts.now ?? Date.now;
     this.startedAt = this.now();
     if (!opts.now) this.timer = setInterval(() => this.tick(), TICK_MS);

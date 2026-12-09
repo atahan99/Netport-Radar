@@ -9,9 +9,9 @@ import { existsSync } from 'fs';
 import { dirname, join } from 'path';
 import type { Readable } from 'stream';
 import * as os from 'os';
-import type { DetectedProtocol } from '../src/types';
-import { resolveDropTarget } from './privdrop';
-import { CAPTURE_FILTER, TSHARK_ERR, TCPDUMP_ERR, watchStderr, type CaptureBackend } from './capture-raw';
+import type { DetectedProtocol } from '../src/types.ts';
+import { resolveDropTarget } from './privdrop.ts';
+import { CAPTURE_FILTER, TSHARK_ERR, TCPDUMP_ERR, watchStderr, type CaptureBackend } from './capture-raw.ts';
 
 export type { CaptureBackend };
 

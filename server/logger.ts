@@ -3,7 +3,7 @@
 // tracker emits, including short-lived/filtered flights the client never renders).
 // Exported on demand and reset when the interface is switched.
 
-import type { FlightEvent } from '../src/types';
+import type { FlightEvent } from '../src/types.ts';
 
 const lines: string[] = [];
 const MAX = 200_000;

@@ -2,8 +2,8 @@
 // Tracker throughput on a capture: its packets repeated back to back on the capture's own
 // clock, with nothing sent anywhere. Measures parse-free ingest plus the 250 ms ticks.
 import { join } from 'path';
-import { FlowTracker } from './flow-tracker';
-import { makeReplay, readPcap, type TimedPacket } from './replay';
+import { FlowTracker } from './flow-tracker.ts';
+import { makeReplay, readPcap, type TimedPacket } from './replay.ts';
 
 const file = process.argv[2] ?? join(import.meta.dirname, '..', 'tests', 'fixtures', 'example-com.pcap');
 const t0 = performance.now();

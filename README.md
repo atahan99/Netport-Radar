@@ -3,7 +3,7 @@
 [![CI](https://github.com/atahan99/Netport-Radar/actions/workflows/ci.yml/badge.svg)](https://github.com/atahan99/Netport-Radar/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/atahan99/Netport-Radar/actions/workflows/codeql.yml/badge.svg)](https://github.com/atahan99/Netport-Radar/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node >=22](https://img.shields.io/badge/node-%3E%3D22-339933.svg)](package.json)
+[![Node >=22.18](https://img.shields.io/badge/node-%3E%3D22.18-339933.svg)](package.json)
 
 Netport-Radar is a local network monitor that draws every TCP, UDP and ICMP
 flow on your machine as a flight from your computer to the remote server, on a
@@ -21,7 +21,8 @@ The only packets it sends itself are listed under
 
 ## Quick start
 
-You need Node 22 or newer and Wireshark, which provides `tshark` and `dumpcap`
+You need Node 22.18 or newer (the server runs as TypeScript on Node's own
+type stripping, with no transpiler) and Wireshark, which provides `tshark` and `dumpcap`
 (`brew install --cask wireshark` or `brew install wireshark` on macOS,
 `apt install tshark` on Debian and Ubuntu). Wireshark 5 is recommended; 4.x
 works. Without Wireshark the server falls back to `tcpdump`, which guesses
@@ -326,7 +327,7 @@ Environment variables. Under sudo, put them after `sudo`:
 
 ## Limitations
 
-- Under sudo, `npm`, `tsx` and every module the server imports run as root
+- Under sudo, `npm` and every module the server imports run as root
   until the privilege drop. Use the no-sudo setup if that matters to you.
 - If you see `[security] Root runs …, which a non-root user could replace`,
   the capturer root runs (usually Homebrew's, under `/opt/homebrew`) sits in a

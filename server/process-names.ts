@@ -8,14 +8,14 @@
 
 import { execFile } from 'child_process';
 import { existsSync } from 'fs';
-import { normalizeProcess } from '../src/lib/livery';
+import { normalizeProcess } from '../src/lib/livery.ts';
 import {
   PROCESS_POLL_MS,
   PROCESS_POLL_BOOST_MS,
   PROCESS_BOOST_WINDOW_MS,
   PROCESS_POLL_MIN_MS,
   PROCESS_RETAIN_MS,
-} from './config';
+} from './config.ts';
 
 export interface ProcEntry {
   command: string;

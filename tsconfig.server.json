@@ -13,7 +13,10 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true
   },
-  "include": ["server", "src/types.ts", "src/lib/classify.ts", "src/lib/interpolate.ts"]
+  "include": ["server", "src/types.ts", "src/lib/classify.ts", "src/lib/interpolate.ts", "src/lib/livery.ts"]
 }

@@ -8,8 +8,8 @@ import net from 'net';
 import { lookup } from 'dns/promises';
 import { writeFileSync, mkdirSync, existsSync, statSync } from 'fs';
 import { join } from 'path';
-import type { BackendInfo, HomeAirport } from '../src/types';
-import { greatCircleKm } from '../src/lib/interpolate';
+import type { BackendInfo, HomeAirport } from '../src/types.ts';
+import { greatCircleKm } from '../src/lib/interpolate.ts';
 import {
   detectBackend,
   startCapture,
@@ -24,28 +24,28 @@ import {
   type CaptureBackend,
   type RawPacket,
   type Decoder,
-} from './capture';
-import { detectHomeAirports } from './geo';
-import { FlowTracker } from './flow-tracker';
-import { routeMovedAway } from './net-utils';
-import { makeReplay, readPcap, type Replay } from './replay';
-import { runTraceroute, tracerouteActive } from './traceroute';
-import { WsHub } from './ws';
-import { makeClientHandler } from './control';
-import { serveDist } from './static';
-import { resolvePrimaryHome, HOME_PROBE_HOSTS } from './home';
-import { resolveDropTarget, dropPrivileges, assertPrivilegesDropped, type DropTarget } from './privdrop';
-import { superviseCapture } from './capture-supervisor';
-import { startPcapReceiver, makeSockPath, removeSockDir } from './pcap-socket';
-import { logEvent, exportNdjson, resetLog } from './logger';
+} from './capture.ts';
+import { detectHomeAirports } from './geo.ts';
+import { FlowTracker } from './flow-tracker.ts';
+import { routeMovedAway } from './net-utils.ts';
+import { makeReplay, readPcap, type Replay } from './replay.ts';
+import { runTraceroute, tracerouteActive } from './traceroute.ts';
+import { WsHub } from './ws.ts';
+import { makeClientHandler } from './control.ts';
+import { serveDist } from './static.ts';
+import { resolvePrimaryHome, HOME_PROBE_HOSTS } from './home.ts';
+import { resolveDropTarget, dropPrivileges, assertPrivilegesDropped, type DropTarget } from './privdrop.ts';
+import { superviseCapture } from './capture-supervisor.ts';
+import { startPcapReceiver, makeSockPath, removeSockDir } from './pcap-socket.ts';
+import { logEvent, exportNdjson, resetLog } from './logger.ts';
 import {
   startProcessPolling,
   stopProcessPolling,
   setProcessTable,
   noteLookupMiss,
-} from './process-names';
-import type { BrokerIn, BrokerOut } from './priv-broker';
-import { WS_PORT, HTTP_PORT, BIND_HOST, IS_LOCAL_BIND, TOKEN, MAX_FLOWS } from './config';
+} from './process-names.ts';
+import type { BrokerIn, BrokerOut } from './priv-broker.ts';
+import { WS_PORT, HTTP_PORT, BIND_HOST, IS_LOCAL_BIND, TOKEN, MAX_FLOWS } from './config.ts';
 
 function getDefaultInterface(): string {
   try {

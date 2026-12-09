@@ -4,8 +4,8 @@
 // session: ipapi.co, then ipify plus the local GeoIP database, both over HTTPS.
 // NETPORT_HOME_LAT/LNG(/LABEL) skips the lookup entirely.
 
-import type { HomeAirport } from '../src/types';
-import { geoLookup } from './geo';
+import type { HomeAirport } from '../src/types.ts';
+import { geoLookup } from './geo.ts';
 
 // Hosts contacted by resolvePrimaryHome — their IPs must never become flights.
 export const HOME_PROBE_HOSTS = ['ipapi.co', 'api.ipify.org'];

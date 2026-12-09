@@ -4,7 +4,7 @@
 // classify() drives live data; the demo uses each PROCESS_POOL
 // entry's hardcoded aircraft type instead.
 
-import type { DetectedProtocol, AircraftType } from '../types';
+import type { DetectedProtocol, AircraftType } from '../types.ts';
 
 const VPN_PROTOCOLS = new Set<DetectedProtocol>([
   'WireGuard',

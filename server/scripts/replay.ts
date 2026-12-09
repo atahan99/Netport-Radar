@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env node
 // server/scripts/replay.ts
 // Replays an exported NDJSON session over WebSocket — no live capture needed.
 // Useful for load testing the client render queue at high speed.
@@ -21,13 +21,13 @@ import type {
   FlightPhase,
   HomeAirport,
   ServerMessage,
-} from '../../src/types'
-import { PROTOCOL_VERSION } from '../../src/types'
-import { geoLookup } from '../geo'
-import { liveryColor } from '../../src/lib/livery'
-import { flagEmoji } from '../net-utils'
-import { WS_PORT, BIND_HOST, WS_FLUSH_MS, TOKEN } from '../config'
-import { verifyClient } from '../ws'
+} from '../../src/types.ts'
+import { PROTOCOL_VERSION } from '../../src/types.ts'
+import { geoLookup } from '../geo.ts'
+import { liveryColor } from '../../src/lib/livery.ts'
+import { flagEmoji } from '../net-utils.ts'
+import { WS_PORT, BIND_HOST, WS_FLUSH_MS, TOKEN } from '../config.ts'
+import { verifyClient } from '../ws.ts'
 
 interface LogOpened {
   t: number

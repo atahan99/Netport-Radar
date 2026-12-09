@@ -7,8 +7,8 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'http';
 import { timingSafeEqual } from 'crypto';
-import { WS_FLUSH_MS, WS_MAX_PAYLOAD, WS_SKIP_BUFFERED, WS_DROP_BUFFERED } from './config';
-import { PROTOCOL_VERSION } from '../src/types';
+import { WS_FLUSH_MS, WS_MAX_PAYLOAD, WS_SKIP_BUFFERED, WS_DROP_BUFFERED } from './config.ts';
+import { PROTOCOL_VERSION } from '../src/types.ts';
 import type {
   BackendInfo,
   CaptureStats,
@@ -17,7 +17,7 @@ import type {
   FlightEvent,
   HomeAirport,
   ServerMessage,
-} from '../src/types';
+} from '../src/types.ts';
 
 export interface WsHubOpts {
   host: string;
@@ -112,11 +112,10 @@ export class WsHub {
   private skipped = 0; // messages withheld from slow clients, for the stats message
   onClient: ((msg: ClientMessage, reply: (m: ServerMessage) => void, client: WebSocket) => void) | null = null;
 
-  constructor(
-    port: number,
-    private getInit: () => { homeAirports: HomeAirport[]; backend: BackendInfo; flights: Flight[] },
-    opts: WsHubOpts,
-  ) {
+  private getInit: () => { homeAirports: HomeAirport[]; backend: BackendInfo; flights: Flight[] };
+
+  constructor(port: number, getInit: () => { homeAirports: HomeAirport[]; backend: BackendInfo; flights: Flight[] }, opts: WsHubOpts) {
+    this.getInit = getInit;
     this.ready = opts.ready ?? true;
     this.wss = new WebSocketServer({
       port,

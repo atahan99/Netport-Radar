@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { realpathSync, statSync } from 'fs';
 import { dirname } from 'path';
-import { WS_PORT } from './config';
+import { WS_PORT } from './config.ts';
 
 export type CaptureBackend = 'tshark' | 'tcpdump' | 'none';
 
