@@ -9,11 +9,16 @@ import { AIRCRAFT_ICONS, AIRCRAFT_SIZE } from './icons';
 import { geoFlagLabel, geoMarkerOpacity } from './geo-display';
 import { markerHeadingDeg } from './mesh-orientation';
 import { reducedMotion } from './motion';
+import { isFlagged } from './flags';
 
 // FR24-style selection highlight (falls back to red when no theme accent).
 const SELECTED_COLOR = 'var(--theme-accent, #ff3b30)';
 const ICON_OUTLINE = 'rgba(0,0,0,0.55)';
 const CHIP_BORDER = 'rgba(255,255,255,0.14)';
+const FLAG_RING = '0 0 0 1.5px #fbbf24'; // amber-400, as the unverified destination pin
+
+// Callsign chip text. A flagged flow gets a mark as well as the ring, so it never rests on colour.
+export const chipText = (f: Flight) => `${isFlagged(f) ? '⚠ ' : ''}${f.id} ${geoFlagLabel(f)}`;
 
 // Paint an icon path via style (not attributes) so CSS vars work for selection.
 // Fill icons get a thin dark outline so livery colors read on light basemaps.
@@ -55,8 +60,9 @@ export function makeMarkerEl(f: Flight): HTMLDivElement {
   const label = document.createElement('div');
   label.dataset.role = 'label';
   label.style.cssText =
-    `position:absolute;left:50%;bottom:100%;transform:translateX(-50%);margin-bottom:4px;white-space:nowrap;font:600 9px ui-monospace,monospace;color:#e4e4e7;background:rgba(9,9,11,0.72);border:1px solid ${CHIP_BORDER};border-radius:4px;padding:1px 4px;pointer-events:none`;
-  label.textContent = `${f.id} ${geoFlagLabel(f)}`;
+    `position:absolute;left:50%;bottom:100%;transform:translateX(-50%);margin-bottom:4px;white-space:nowrap;font:600 10px ui-monospace,monospace;color:#e4e4e7;background:rgba(9,9,11,0.72);border:1px solid ${CHIP_BORDER};border-radius:4px;padding:1px 4px;pointer-events:none`;
+  label.textContent = chipText(f);
+  if (isFlagged(f)) label.style.boxShadow = FLAG_RING;
   wrap.append(plane, label);
   return wrap;
 }
@@ -94,6 +100,7 @@ export interface MarkerEntry {
     opacity: number;
     scale: number;
     labelShown: boolean;
+    flagged: boolean;
     chipText: string;
     lat: number;
     lng: number;
@@ -119,6 +126,7 @@ export function makeMarkerEntry(m: maplibregl.Marker, f: Flight): MarkerEntry {
       opacity: -1,
       scale: -1,
       labelShown: true, // matches the DOM: makeMarkerEl creates the chip visible
+      flagged: isFlagged(f), // matches the DOM: makeMarkerEl draws the ring
       chipText: label.textContent ?? '',
       lat: NaN,
       lng: NaN,
@@ -182,8 +190,13 @@ export function paintMarker(
     label.style.display = shown ? 'block' : 'none';
     last.labelShown = shown;
   }
+  const flagged = isFlagged(f);
+  if (flagged !== last.flagged) {
+    label.style.boxShadow = flagged ? FLAG_RING : 'none';
+    last.flagged = flagged;
+  }
   if (shown) {
-    const text = `${f.id} ${geoFlagLabel(f)}`;
+    const text = chipText(f);
     if (text !== last.chipText) {
       label.textContent = text;
       last.chipText = text;
@@ -198,7 +211,7 @@ export function makeDestPinEl(): HTMLDivElement {
   const chip = document.createElement('div');
   chip.dataset.role = 'pin-chip';
   chip.style.cssText =
-    'white-space:nowrap;font:600 9px ui-monospace,monospace;color:#fff;background:rgba(9,9,11,0.8);border:1px solid rgba(255,255,255,0.25);border-radius:4px;padding:1px 5px';
+    'white-space:nowrap;font:600 10px ui-monospace,monospace;color:#fff;background:rgba(9,9,11,0.8);border:1px solid rgba(255,255,255,0.25);border-radius:4px;padding:1px 5px';
   const stem = document.createElement('div');
   stem.style.cssText = 'width:1px;height:7px;background:rgba(255,255,255,0.55)';
   const dot = document.createElement('div');
@@ -209,7 +222,9 @@ export function makeDestPinEl(): HTMLDivElement {
 }
 
 export function makeHomeEl(home: HomeAirport): HTMLDivElement {
-  const color = home.isVpn ? '#a78bfa' : '#ffffff'; // violet-400: readable on dark basemaps
+  // Set per theme mode in index.css: light ink and a dark halo on dark basemaps, the reverse on Arctic.
+  const color = home.isVpn ? 'var(--home-vpn, #a78bfa)' : 'var(--home-ink, #ffffff)';
+  const halo = 'var(--label-halo, #000)';
   const wrap = document.createElement('div');
   wrap.style.cssText = 'width:0;height:0;pointer-events:none';
   for (let i = 0; i < 3; i++) {
@@ -220,7 +235,7 @@ export function makeHomeEl(home: HomeAirport): HTMLDivElement {
   const dot = document.createElement('div');
   dot.style.cssText = `position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:${color};box-shadow:0 0 6px ${color}`;
   const label = document.createElement('div');
-  label.style.cssText = `position:absolute;left:50%;top:12px;transform:translateX(-50%);white-space:nowrap;font:600 10px ui-sans-serif,system-ui;color:${color};text-shadow:0 0 4px #000`;
+  label.style.cssText = `position:absolute;left:50%;top:12px;transform:translateX(-50%);white-space:nowrap;font:600 10px ui-sans-serif,system-ui;color:${color};text-shadow:0 0 2px ${halo},0 0 2px ${halo},0 0 4px ${halo},0 0 6px ${halo}`;
   label.textContent = home.label;
   wrap.append(dot, label);
   return wrap;

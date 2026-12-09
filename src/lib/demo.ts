@@ -64,14 +64,17 @@ interface ProcDef {
   geo?: Partial<Pick<Flight, 'rttMs' | 'geoCheck' | 'geoCity' | 'geoCountry' | 'geoConfidence' | 'noDns'>>; // scripted pin-check verdict
 }
 
-// Always seeded first, so the pin check is on screen at load: a CDN pin GeoIP
-// put in the US that the server name places in Frankfurt, and a hard-coded IP
-// whose GeoIP city is too far for its round-trip time.
+// Always seeded first, so the pin check and the security flags are on screen at
+// load: a CDN pin GeoIP put in the US that the server name places in Frankfurt,
+// a hard-coded IP whose GeoIP city is too far for its round-trip time, and a
+// second hard-coded IP with no DNS lookup behind it. They come back now and then.
 const SCRIPTED: ProcDef[] = [
   { process: 'chrome', proto: 'HTTPS', port: 443, aircraft: 'widebody', host: 'server-13-32-99-12.fra60.r.cloudfront.net', org: 'Amazon CloudFront', asn: 'AS16509', at: ['Frankfurt'], ip: '13.32.99.12',
     geo: { rttMs: 24.6, geoCheck: 'moved', geoCity: 'Unknown', geoCountry: 'US', geoConfidence: 'city' } },
   { process: 'curl', proto: 'HTTPS', port: 443, aircraft: 'widebody', host: '203.0.113.50', org: 'Example Hosting', asn: 'AS64500', at: ['San Francisco'], ip: '203.0.113.50',
     geo: { rttMs: 18.2, geoCheck: 'impossible', noDns: true } },
+  { process: 'python', proto: 'HTTPS', port: 8443, aircraft: 'widebody', host: '198.51.100.23', org: 'Example Transit', asn: 'AS64501', at: ['Singapore'], ip: '198.51.100.23',
+    geo: { noDns: true } },
 ];
 
 // Covers all 10 aircraft types (incl. HTTP→narrowbody, ICMP→ambulance, SSH→stealth).
@@ -287,7 +290,10 @@ export function useDemoFlights(enabled = true): void {
     const scheduleSpawn = () => {
       spawnTimer = window.setTimeout(() => {
         // ~15% of connections are short-lived (<2s) and never rendered.
-        if (Math.random() >= 0.15) flights.push(makeFlight(performance.now(), Math.random() < 0.2));
+        if (Math.random() >= 0.15) {
+          const scripted = Math.random() < 0.08 ? pick(SCRIPTED) : undefined;
+          flights.push(makeFlight(performance.now(), !scripted && Math.random() < 0.2, scripted));
+        }
         scheduleSpawn();
       }, rand(1000, 4000));
     };

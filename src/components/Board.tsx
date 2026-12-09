@@ -1,32 +1,82 @@
 import { useEffect, useRef, useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
 import { useFlightsStore } from '@/store/flights';
 import { useFiltersStore, type BoardTab } from '@/store/filters';
 import { locateFlight } from '@/lib/locate';
 import { PHASE_META } from '@/lib/phase';
+import { flagReasons } from '@/lib/flags';
+import { reducedMotion } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { geoFlagLabel } from '@/lib/geo-display';
 import { fmtBytes, fmtDur } from '@/lib/format';
-import type { Flight } from '@/types';
+import type { Flight, FlightPhase } from '@/types';
 
 const LANDED_LINGER_MS = 10_000;
 const MAX_ROWS = 40;
-const TABS: { id: BoardTab; label: string }[] = [
-  { id: 'outbound', label: 'Departures' },
-  { id: 'inbound', label: 'Arrivals' },
-  { id: 'log', label: 'Log' },
+const TABS: { id: BoardTab; label: string; empty: string }[] = [
+  { id: 'outbound', label: 'Departures', empty: 'No departures' },
+  { id: 'inbound', label: 'Arrivals', empty: 'No arrivals' },
+  { id: 'log', label: 'Log', empty: 'No flights' },
 ];
 const IN_COLOR = 'var(--in-color, #22c55e)';
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour12: false });
+// Gate (remote port) only where the board is 400px wide; the destination keeps its room below that.
+const COLS =
+  'grid grid-cols-[34px_30px_minmax(0,1fr)_100px] gap-x-2 min-[1280px]:grid-cols-[34px_30px_minmax(0,1fr)_36px_100px]';
+const HEAD = 'font-display text-[11px] font-medium uppercase tracking-[0.1em] text-zinc-500';
+
+// CHR-4F2A reads as 4F2A: the process is already on the row.
+const callsign = (id: string) => id.slice(id.lastIndexOf('-') + 1).slice(0, 4);
+
+// Cruise is the normal state and stays quiet; colour is kept for what needs a look.
+const STATUS_COLOR: Record<FlightPhase, string | undefined> = {
+  taxi: undefined,
+  cruise: 'var(--board-dim)',
+  hold: 'var(--board-hold)',
+  descent: 'var(--board-descent)',
+  landed: 'var(--board-dim)',
+};
 
 // Spoken label for a row — the visible content is terse mono, so spell it out.
-function rowLabel(f: Flight, vpn: boolean): string {
+function rowLabel(f: Flight, vpn: boolean, reasons: string[]): string {
   const dest = f.hostname || f.dstIp;
   const proc = f.process !== '—' ? `${f.process}, ` : '';
-  return `${f.id}, ${proc}${dest}, ${f.country}, ${f.phase}${vpn ? ', via VPN' : ''}`;
+  const flags = reasons.length ? `, security check: ${reasons.join(', ')}` : '';
+  return `${f.id}, ${proc}${dest}, port ${f.port}, ${f.country}, ${f.phase}${vpn ? ', via VPN' : ''}${flags}`;
 }
 
-// One board with Departures | Arrivals tabs (bottom-left). Both counts stay
-// visible; the selected tab persists for the session.
+// Status cell: the phase, or SECURITY CHECK for a flagged flow. Flips once when the text changes.
+function Status({ f, reasons }: { f: Flight; reasons: string[] }) {
+  const flagged = reasons.length > 0;
+  const text = flagged ? 'SECURITY CHECK' : PHASE_META[f.phase].label;
+  const [prev, setPrev] = useState(text);
+  const [flips, setFlips] = useState(0);
+  if (prev !== text) {
+    setPrev(text);
+    setFlips(flips + 1);
+  }
+  const why = flagged ? `Security check: ${reasons.join(', ')}` : undefined;
+  return (
+    <span
+      key={flips}
+      data-status={flagged ? 'flag' : f.phase}
+      aria-label={why}
+      title={why}
+      className={cn(
+        'inline-flex origin-center items-center gap-1 whitespace-nowrap font-display text-[12px] font-semibold uppercase leading-4 tracking-[0.06em]',
+        flagged && 'rounded-sm bg-[var(--board-flag)] px-1 tracking-[0.02em] text-[var(--board-flag-ink)]',
+        flips > 0 && !reducedMotion() && 'animate-board-flip',
+      )}
+      style={flagged ? undefined : { color: STATUS_COLOR[f.phase] }}
+    >
+      {flagged && <ShieldAlert aria-hidden className="h-3 w-3 shrink-0" strokeWidth={2.5} />}
+      {text}
+    </span>
+  );
+}
+
+// One departures display with Departures | Arrivals | Log tabs (bottom-left).
+// All counts stay visible; the selected tab persists for the session.
 export function Board() {
   const flights = useFlightsStore((s) => s.flights);
   const homeAirports = useFlightsStore((s) => s.homeAirports);
@@ -65,14 +115,14 @@ export function Board() {
   const isLog = tab === 'log';
   // A flight that left the store mid-freeze keeps its last snapshot in place.
   const rows = frozen ? frozen[tab].map((s) => byId.get(s.id) ?? s) : lists[tab];
-  const activeLabel = TABS.find((t) => t.id === tab)!.label;
+  const active = TABS.find((t) => t.id === tab)!;
   // Roving tabindex: one tab stop for the list (the selected row, else the first).
   const tabStop = rows.some((f) => f.id === selectedId) ? selectedId : rows[0]?.id;
   const homeOf = (f: Flight) => homeAirports.find((a) => a.id === f.homeAirportId);
 
   return (
-    <div className="hud-panel w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border border-zinc-800 bg-black/85 backdrop-blur-sm max-[900px]:w-[300px] max-[700px]:w-full">
-      <div role="tablist" aria-label="Flight boards" className="flex border-b border-zinc-800 px-1">
+    <div className="hud-panel fids w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-md border max-[900px]:w-[300px] max-[640px]:w-full min-[1280px]:w-[400px]">
+      <div role="tablist" aria-label="Flight boards" className="flex border-b border-zinc-800 px-1.5">
         {TABS.map((t, i) => {
           const selected = t.id === tab;
           return (
@@ -92,22 +142,32 @@ export function Board() {
                 document.getElementById(`board-tab-${next.id}`)?.focus();
               }}
               className={cn(
-                '-mb-px flex items-center gap-1.5 border-b-2 px-2 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                selected ? 'text-zinc-100' : 'border-transparent text-zinc-500 hover:text-zinc-300',
+                '-mb-px flex items-baseline gap-1.5 border-b-2 px-2 pb-1 pt-1.5 font-display text-[15px] font-semibold uppercase leading-5 tracking-[0.08em] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-[640px]:py-2.5',
+                selected ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300',
               )}
-              style={selected ? { borderColor: 'var(--theme-accent, #4285f4)' } : undefined}
+              style={{ borderBottomColor: selected ? 'var(--board-ink)' : 'transparent' }}
             >
               {t.label}
-              <span className="text-[10px] font-normal text-zinc-400">{lists[t.id].length}</span>
+              <span className="font-mono text-[10px] font-normal tracking-normal text-zinc-400">{lists[t.id].length}</span>
             </button>
           );
         })}
       </div>
       <div role="tabpanel" id="board-panel" aria-labelledby={`board-tab-${tab}`}>
+        {/* Column heads are visual only: each row carries a full spoken label. */}
+        {!isLog && (
+          <div aria-hidden className={cn(COLS, HEAD, 'border-b border-zinc-800 px-3 py-1')}>
+            <span>Time</span>
+            <span>Flt</span>
+            <span>Destination</span>
+            <span className="hidden text-right min-[1280px]:block">Gate</span>
+            <span className="text-right">Status</span>
+          </div>
+        )}
         <div
-          className={cn('hud-scroll overflow-y-auto py-1', isLog ? 'max-h-[240px]' : 'max-h-[196px]')}
+          className="hud-scroll max-h-[min(252px,32vh)] overflow-y-auto"
           role="listbox"
-          aria-label={activeLabel}
+          aria-label={active.label}
           onPointerEnter={() => setHold('hover', true)}
           onPointerLeave={() => setHold('hover', false)}
           onFocus={(e) => {
@@ -118,21 +178,22 @@ export function Board() {
           }}
         >
           {rows.length === 0 && (
-            <div className="px-3 py-3 text-center font-mono text-[10px] text-zinc-500">
-              no {isLog ? '' : `${tab} `}flights
+            <div className="px-3 py-3 text-center font-display text-[13px] uppercase tracking-[0.1em] text-zinc-500">
+              {active.empty}
             </div>
           )}
           {rows.map((f) => {
             const home = homeOf(f);
             const landed = f.phase === 'landed';
             const geo = geoFlagLabel(f);
+            const reasons = flagReasons(f);
             return (
               <button
                 key={f.id}
                 role="option"
                 aria-selected={selectedId === f.id}
                 tabIndex={f.id === tabStop ? 0 : -1}
-                aria-label={rowLabel(f, !!home?.isVpn)}
+                aria-label={rowLabel(f, !!home?.isVpn, reasons)}
                 title={f.hostname || f.dstIp}
                 onClick={() => {
                   select(f.id);
@@ -148,16 +209,15 @@ export function Board() {
                   }
                 }}
                 className={cn(
-                  'flex w-full items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px] outline-none hover:bg-zinc-900/70 focus-visible:bg-zinc-900 focus-visible:ring-1 focus-visible:ring-ring',
+                  'w-full items-baseline border-b border-zinc-800 px-3 py-1.5 text-left font-mono text-[11px] outline-none last:border-b-0 hover:bg-zinc-900/70 focus-visible:bg-zinc-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                   selectedId === f.id && 'bg-zinc-900',
-                  landed && !isLog && 'text-zinc-500 line-through',
-                  isLog && 'border-l-2 text-[10px] leading-snug',
+                  isLog ? 'flex gap-2 border-l-2 text-[10px] leading-snug' : COLS,
                   isLog && landed && 'opacity-60',
                 )}
                 style={
                   isLog
                     ? {
-                        borderColor: f.direction === 'inbound' ? IN_COLOR : 'var(--theme-accent, #4285f4)',
+                        borderLeftColor: f.direction === 'inbound' ? IN_COLOR : 'var(--theme-accent, #4285f4)',
                       }
                     : undefined
                 }
@@ -165,7 +225,7 @@ export function Board() {
                 {isLog ? (
                   // Full detail, wrapped rather than truncated.
                   <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-baseline gap-x-1.5">
+                    <span className="flex flex-wrap items-center gap-x-1.5">
                       <span className="text-zinc-500">{clock(f.startedAt)}</span>
                       <span
                         style={{
@@ -178,11 +238,16 @@ export function Board() {
                         {geo} {f.city ? `${f.city}, ` : ''}
                         {f.country}
                       </span>
-                      <span className="ml-auto text-zinc-500">{f.phase}</span>
+                      <span className="ml-auto">
+                        <Status f={f} reasons={reasons} />
+                      </span>
                     </span>
-                    <span className="block break-all text-zinc-400">
+                    <span className="block break-words text-zinc-400">
                       {f.hostname && f.hostname !== f.dstIp ? `${f.hostname} · ` : ''}
-                      {f.dstIp}:{f.port} · {f.detectedProtocol}
+                      <span className="[overflow-wrap:anywhere]">
+                        {f.dstIp}:{f.port}
+                      </span>{' '}
+                      · {f.detectedProtocol}
                       {f.org && f.org !== 'Unknown' ? ` · ${f.org}` : ''}
                       {f.process !== '—' ? ` · ${f.process}` : ''}
                     </span>
@@ -193,26 +258,28 @@ export function Board() {
                   </span>
                 ) : (
                   <>
-                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: f.liveryColor }} />
-                    <span className="w-[76px] shrink-0 whitespace-nowrap text-zinc-300">{f.id}</span>
-                    <span className="min-w-0 flex-1 truncate text-zinc-400">
-                      {/* Phones: the host is what tells rows apart; the process is in the card and the label. */}
-                      {f.process !== '—' && <span className="text-zinc-300 max-[480px]:hidden">{f.process} · </span>}
-                      {f.hostname}
+                    <span className="tabular-nums text-zinc-500">{clock(f.startedAt).slice(0, 5)}</span>
+                    <span className="text-zinc-300">{callsign(f.id)}</span>
+                    <span className={cn('truncate font-semibold text-zinc-100', landed && 'font-normal text-zinc-500 line-through')}>
+                      {f.hostname || f.dstIp}
                     </span>
-                    {/* Fixed-width trailing columns (country · phase · VPN slot) so
-                    flags and statuses line up whether or not a row has a badge. */}
-                    <span className="flex w-[46px] shrink-0 items-center gap-1 font-mono text-[10px] max-[480px]:w-[18px]">
-                      {geo}
-                      {/* A flag emoji alone is hard to read; ~CC / ?? already show the code. */}
-                      {geo === f.countryFlag && <span className="text-zinc-400 max-[480px]:hidden">{f.country}</span>}
+                    <span className="hidden text-right tabular-nums text-zinc-500 min-[1280px]:block">{f.port || '—'}</span>
+                    <span className="flex justify-end">
+                      <Status f={f} reasons={reasons} />
                     </span>
-                    <span className={cn('w-[60px] shrink-0 text-right', PHASE_META[f.phase].textClass)}>
-                      {f.phase.toUpperCase()}
-                    </span>
-                    <span className="flex w-[30px] shrink-0 justify-end">
+                    {/* Second line: who is flying (livery dot + process), where to, and the VPN slot. */}
+                    <span className="col-start-3 col-end-[-1] flex min-w-0 items-center gap-1.5 text-[10px] text-zinc-500">
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: f.liveryColor }} />
+                      {f.process !== '—' && <span className="truncate text-zinc-300">{f.process}</span>}
+                      <span className="shrink-0 whitespace-nowrap">
+                        {geo}
+                        {/* A flag emoji alone is hard to read; ~CC / ?? already show the code. */}
+                        {geo === f.countryFlag && ` ${f.country}`}
+                      </span>
+                      {/* A flagged row gives its status cell to the flag, so the phase moves here. */}
+                      {reasons.length > 0 && <span className="shrink-0">{PHASE_META[f.phase].label}</span>}
                       {home?.isVpn && (
-                        <span className="rounded bg-violet-900/60 px-1 text-[10px] text-violet-300">VPN</span>
+                        <span className="ml-auto shrink-0 rounded bg-violet-900/60 px-1 text-violet-300">VPN</span>
                       )}
                     </span>
                   </>

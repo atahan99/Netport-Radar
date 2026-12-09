@@ -41,7 +41,8 @@ export function borderAlphaForAltitude(altitude: number): number {
   return Math.round(a * 4) / 4;
 }
 
-/** Home-airport ring color factory (VPN = purple, else white). */
-export function homeRingColor(isVpn: boolean): string {
+/** Home-airport ring and label color (VPN = purple, else white; darker on a light globe). */
+export function homeRingColor(isVpn: boolean, light = false): string {
+  if (light) return isVpn ? '#6d28d9' : '#18181b'; // 5:1 or better on Arctic's land and water
   return isVpn ? '#a78bfa' : '#ffffff'; // violet-400: readable on the dark globe
 }

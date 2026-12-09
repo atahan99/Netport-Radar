@@ -184,19 +184,19 @@ export default function FilterPanel() {
           <div>
             <SectionLabel>App search</SectionLabel>
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-600" />
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
               <input
                 value={s.appSearch}
                 onChange={(e) => s.setAppSearch(e.target.value)}
                 placeholder="process name…"
                 aria-label="Filter by process name"
-                className="h-8 w-full rounded-md border border-zinc-700 bg-zinc-900 pl-7 pr-7 text-xs text-zinc-200 outline-none placeholder:text-zinc-600 focus:ring-1 focus:ring-ring"
+                className="h-8 w-full rounded-md border border-zinc-700 bg-zinc-900 pl-7 pr-7 text-xs text-zinc-200 outline-none placeholder:text-zinc-500 focus:ring-1 focus:ring-ring"
               />
               {s.appSearch && (
                 <button
                   onClick={() => s.setAppSearch('')}
                   aria-label="Clear search"
-                  className="absolute right-0.5 top-1/2 -translate-y-1/2 p-1.5 text-zinc-600 hover:text-zinc-300"
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 p-1.5 text-zinc-500 hover:text-zinc-300"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>

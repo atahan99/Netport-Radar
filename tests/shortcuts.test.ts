@@ -45,6 +45,24 @@ describe('keyboard shortcuts', () => {
     expect(useFiltersStore.getState().legendOpen).toBe(false);
   });
 
+  it('? toggles the legend with Shift held, but not while typing or with another modifier', () => {
+    press('?', document.body, { shiftKey: true });
+    expect(useFiltersStore.getState().legendOpen).toBe(true);
+    press('?', document.body, { shiftKey: true, repeat: true });
+    expect(useFiltersStore.getState().legendOpen).toBe(true);
+    press('?', document.body, { shiftKey: true });
+    expect(useFiltersStore.getState().legendOpen).toBe(false);
+    press('?', document.body, { shiftKey: true, ctrlKey: true });
+    document.body.innerHTML = '<input />';
+    const input = document.querySelector('input')!;
+    input.focus();
+    press('?', input, { shiftKey: true });
+    expect(useFiltersStore.getState().legendOpen).toBe(false);
+    // Shift is only ignored for ?: Shift+L stays free.
+    press('L', document.body, { shiftKey: true });
+    expect(useFiltersStore.getState().legendOpen).toBe(false);
+  });
+
   it('Escape still works from inside a dialog, and modifiers are left alone', () => {
     document.body.innerHTML = '<div role="dialog"><button>x</button></div>';
     useFiltersStore.setState({ legendOpen: true });

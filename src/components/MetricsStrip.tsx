@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Menu, Map as MapIcon, Globe, Download, CircleHelp, Info, Stethoscope, Waypoints } from 'lucide-react';
-import { downloadFile } from '@/lib/utils';
+import { SlidersHorizontal, Map as MapIcon, Globe, Download, BookOpen, Info, Stethoscope, Waypoints } from 'lucide-react';
+import { cn, downloadFile } from '@/lib/utils';
 import { legendSeen, markLegendSeen } from '@/lib/legend-hint';
 import { useFlightsStore } from '@/store/flights';
 import { useFiltersStore } from '@/store/filters';
@@ -8,10 +8,10 @@ import { filterChips } from '@/lib/filter-chips';
 import { THEMES, type Theme, type ThemeName } from '@/lib/themes';
 import { useRenderQueue } from '@/hooks/useRenderQueue';
 import { useBackendStore } from '@/store/backend';
-import * as Dialog from '@radix-ui/react-dialog';
-import { Button } from '@/components/ui/button';
+import RateMeter from '@/components/RateMeter';
+import IfaceSwitchDialog from '@/components/IfaceSwitchDialog';
 import { liveControl } from '@/lib/live';
-import { fmtRate, dpiLabel } from '@/lib/format';
+import { dpiLabel } from '@/lib/format';
 import { exportDiagnostics, useDiagnosticsStore } from '@/store/diagnostics';
 import {
   Select,
@@ -21,30 +21,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
-function pushSample(arr: number[], v: number) {
-  arr.push(v);
-  if (arr.length > 60) arr.shift();
-}
-
-function drawSpark(canvas: HTMLCanvasElement | null, color: string, data: number[]) {
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  const max = Math.max(1, ...data);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  data.forEach((v, i) => {
-    const x = (i / 59) * w;
-    const y = h - (v / max) * (h - 2) - 1;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  });
-  ctx.stroke();
-}
+// Toolbar controls: a border that holds 3:1 on dark and light panels, 36px targets
+// below 1024px, and a focus ring in the theme accent.
+const CONTROL =
+  'strip-control outline-none focus-visible:ring-2 focus-visible:ring-[var(--theme-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-950 max-lg:h-9';
 
 function exportLog() {
   const flights = useFlightsStore.getState().flights;
@@ -107,7 +87,10 @@ function StripButton({
       style={pressed ? { borderColor: 'var(--theme-accent, #4285f4)', color: 'var(--theme-accent, #4285f4)' } : undefined}
       aria-keyshortcuts={shortcut}
       title={shortcut ? `${label} (${shortcut})` : label}
-      className="flex h-7 w-7 items-center justify-center rounded-md border border-zinc-700 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 [&_svg]:h-3.5 [&_svg]:w-3.5"
+      className={cn(
+        'flex h-7 w-7 items-center justify-center rounded-md border text-zinc-300 hover:bg-zinc-800 hover:text-zinc-50 max-lg:w-9 [&_svg]:h-3.5 [&_svg]:w-3.5 max-lg:[&_svg]:h-4 max-lg:[&_svg]:w-4',
+        CONTROL,
+      )}
     >
       {children}
     </button>
@@ -156,52 +139,6 @@ export default function MetricsStrip() {
   const ifaceTrigger = useRef<HTMLButtonElement>(null);
 
   const doExport = () => (online ? liveControl.send({ type: 'export' }) : exportLog());
-  const doSwitch = (withExport: boolean) => {
-    if (pendingIface) {
-      if (withExport) liveControl.send({ type: 'export' });
-      liveControl.send({ type: 'switch_iface', iface: pendingIface });
-    }
-    setPendingIface(null);
-  };
-
-  const inRef = useRef<number[]>([]);
-  const outRef = useRef<number[]>([]);
-  const inCanvas = useRef<HTMLCanvasElement>(null);
-  const outCanvas = useRef<HTMLCanvasElement>(null);
-  const prevBytes = useRef<Map<string, { tx: number; rx: number }>>(new Map());
-  const [rates, setRates] = useState({ down: 0, up: 0 });
-
-  useEffect(() => {
-    const id = setInterval(() => {
-      // Real ↓/↑: sum the per-flow growth in received (rx) and sent (tx) bytes
-      // since the last tick. ×2 turns a 500ms delta into a per-second rate.
-      const flights = useFlightsStore.getState().flights;
-      const prev = prevBytes.current;
-      const next = new Map<string, { tx: number; rx: number }>();
-      let upDelta = 0;
-      let downDelta = 0;
-      const now = Date.now();
-      for (const f of flights) {
-        next.set(f.id, { tx: f.bytesTx, rx: f.bytesRx });
-        // A flow first seen this tick counts from zero if it just started (a short burst
-        // can open and finish within one tick); older ones (e.g. a reconnect snapshot) don't.
-        const p = prev.get(f.id) ?? (f.startedAt > now - 1000 ? { tx: 0, rx: 0 } : undefined);
-        if (p) {
-          upDelta += Math.max(0, f.bytesTx - p.tx);
-          downDelta += Math.max(0, f.bytesRx - p.rx);
-        }
-      }
-      prevBytes.current = next;
-      const down = downDelta * 2;
-      const up = upDelta * 2;
-      pushSample(inRef.current, down);
-      pushSample(outRef.current, up);
-      drawSpark(inCanvas.current, '#22c55e', inRef.current);
-      drawSpark(outCanvas.current, '#3b82f6', outRef.current);
-      setRates({ down, up });
-    }, 500);
-    return () => clearInterval(id);
-  }, []);
 
   const diagHint =
     chunkErrors > 0
@@ -216,16 +153,7 @@ export default function MetricsStrip() {
     <>
     <div className="flex max-w-full flex-col items-end gap-1">
     <div ref={stripRef} className="hud-panel flex h-10 max-w-full flex-nowrap items-center justify-start gap-x-3 overflow-x-auto max-lg:h-auto max-lg:flex-wrap max-lg:justify-end max-lg:gap-y-1 max-lg:py-1.5 rounded-xl border border-zinc-800 bg-black/85 px-3 font-mono text-[11px] text-zinc-300 backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <div className="flex shrink-0 items-center gap-1.5 max-[640px]:hidden">
-        <span className="text-emerald-400">↓</span>
-        <canvas ref={inCanvas} width={40} height={16} className="block h-4 w-10 shrink-0 opacity-90" />
-        <span className="w-[12ch] shrink-0 whitespace-nowrap text-zinc-400">{fmtRate(rates.down)}</span>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5 max-[640px]:hidden">
-        <span className="text-blue-400">↑</span>
-        <canvas ref={outCanvas} width={40} height={16} className="block h-4 w-10 shrink-0 opacity-90" />
-        <span className="w-[12ch] shrink-0 whitespace-nowrap text-zinc-400">{fmtRate(rates.up)}</span>
-      </div>
+      <RateMeter />
 
       <div className="shrink-0 whitespace-nowrap text-zinc-200">
         ✈ {active}
@@ -242,7 +170,7 @@ export default function MetricsStrip() {
             if (v !== iface) setPendingIface(v);
           }}
         >
-          <SelectTrigger ref={ifaceTrigger} className="h-7 w-[74px] shrink-0" aria-label="Capture interface">
+          <SelectTrigger ref={ifaceTrigger} className={cn('h-7 w-[74px] shrink-0', CONTROL)} aria-label="Capture interface">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -256,7 +184,7 @@ export default function MetricsStrip() {
       )}
 
       <Select value={theme} onValueChange={(v) => setTheme(v as ThemeName)}>
-        <SelectTrigger className="h-7 w-[108px] shrink-0" aria-label="Color theme">
+        <SelectTrigger className={cn('h-7 w-[108px] shrink-0', CONTROL)} aria-label="Color theme">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -279,7 +207,7 @@ export default function MetricsStrip() {
         <span className="mx-0.5 h-5 w-px bg-zinc-700" aria-hidden="true" />
         <div className="relative">
           <StripButton onClick={toggleFilterDrawer} label="Filters" shortcut="F">
-            <Menu />
+            <SlidersHorizontal />
           </StripButton>
           {hasActiveFilters && (
             <span className="pointer-events-none absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-amber-400" />
@@ -287,7 +215,7 @@ export default function MetricsStrip() {
         </div>
         <div className="relative">
           <StripButton onClick={toggleLegend} label="Legend" shortcut="L">
-            <CircleHelp />
+            <BookOpen />
           </StripButton>
           {legendHint && (
             <span className="pointer-events-none absolute inset-0 rounded-md ring-2 ring-sky-400/70 motion-safe:animate-pulse" />
@@ -315,38 +243,7 @@ export default function MetricsStrip() {
       </div>
     )}
     </div>
-      <Dialog.Root open={pendingIface !== null} onOpenChange={(o) => !o && setPendingIface(null)}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/60" />
-          <Dialog.Content
-            className="fixed left-1/2 top-1/2 z-[60] w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-zinc-700 bg-zinc-950 p-4 shadow-2xl outline-none"
-            aria-modal="true"
-            // Keep the app's global Esc handler from also deselecting/closing panels.
-            onEscapeKeyDown={(e) => e.stopPropagation()}
-            // No Dialog.Trigger: hand focus back to the interface picker.
-            onCloseAutoFocus={(e) => {
-              e.preventDefault();
-              ifaceTrigger.current?.focus();
-            }}
-          >
-            <Dialog.Title className="text-sm font-medium text-zinc-100">Switch to {pendingIface}?</Dialog.Title>
-            <Dialog.Description className="mt-1 text-xs text-zinc-400">This clears the current session.</Dialog.Description>
-            <div className="mt-4 flex justify-end gap-2">
-              <Dialog.Close asChild>
-                <Button size="sm" variant="ghost">
-                  Cancel
-                </Button>
-              </Dialog.Close>
-              <Button size="sm" variant="outline" onClick={() => doSwitch(true)}>
-                Export &amp; switch
-              </Button>
-              <Button size="sm" onClick={() => doSwitch(false)}>
-                Switch
-              </Button>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <IfaceSwitchDialog pending={pendingIface} onClose={() => setPendingIface(null)} returnFocus={ifaceTrigger} />
     </>
   );
 }

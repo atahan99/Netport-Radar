@@ -19,6 +19,15 @@ const AIRCRAFT: Array<[AircraftType, string]> = [
   ['broadcast', 'Streaming'],
 ];
 
+const KEYS: Array<[string[], string]> = [
+  [['F'], 'Filters'],
+  [['L', '?'], 'Legend'],
+  [['G'], 'Map or globe'],
+  [['A'], 'Group by country'],
+  [['[', ']'], 'Step flights'],
+  [['Esc'], 'Close, deselect'],
+];
+
 function Icon({ type }: { type: AircraftType }) {
   const icon = AIRCRAFT_ICONS[type];
   return (
@@ -50,7 +59,7 @@ export default function Legend() {
     <>
       <div className="fixed inset-0 z-30" onClick={close} aria-hidden="true" />
       <div
-        className="hud-panel hud-scroll absolute outline-none right-4 top-[4.5rem] z-40 max-h-[60vh] w-72 overflow-y-auto max-[640px]:left-4 max-[640px]:w-auto max-[640px]:max-h-[60vh] rounded-xl border border-zinc-800 bg-black/90 p-3.5 text-xs backdrop-blur-sm"
+        className="hud-panel hud-scroll absolute outline-none right-4 top-[4.5rem] z-40 max-h-[70vh] w-72 overflow-y-auto max-[640px]:left-4 max-[640px]:w-auto max-[640px]:max-h-[70vh] rounded-xl border border-zinc-800 bg-black/90 p-3.5 text-xs backdrop-blur-sm"
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
@@ -61,7 +70,7 @@ export default function Legend() {
         aria-label="Legend"
       >
         <div className="mb-2 flex items-center justify-between">
-          <span className="font-mono text-[11px] font-semibold tracking-wider text-zinc-300">LEGEND</span>
+          <span className="font-display text-[15px] font-semibold uppercase tracking-[0.08em] text-zinc-200">Legend</span>
           <button onClick={close} className="rounded p-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" aria-label="Close legend">
             <X className="h-3.5 w-3.5" />
           </button>
@@ -80,7 +89,7 @@ export default function Legend() {
         </div>
 
         <div className="mb-1 mt-3 font-mono text-[10px] uppercase tracking-wide text-zinc-500">Phases</div>
-        {/* Same colors as the board's status column, so this doubles as its key. */}
+        {/* The board's status column uses the same words; a flagged flow reads SECURITY CHECK instead. */}
         <div className="flex flex-wrap gap-1">
           {PHASE_ORDER.map((phase) => (
             <span
@@ -101,7 +110,27 @@ export default function Legend() {
           <li>○ white ring = home · ○ purple = VPN exit</li>
           <li>LAN traffic orbits home · stealth is semi-transparent</li>
           <li>?? = unknown shelf · ~CC = country-centroid guess</li>
+          <li>
+            <span className="text-amber-400">⚠ amber ring</span> or SECURITY CHECK = no DNS seen, or a pin the round-trip
+            time rules out
+          </li>
         </ul>
+
+        <div className="mb-1 mt-3 font-mono text-[10px] uppercase tracking-wide text-zinc-500">Keys</div>
+        <dl className="grid grid-cols-2 gap-x-2 gap-y-1 text-zinc-400">
+          {KEYS.map(([keys, what]) => (
+            <div key={what} className="flex items-center gap-1.5">
+              <dt className="flex shrink-0 gap-1">
+                {keys.map((k) => (
+                  <kbd key={k} className="min-w-5 rounded border border-zinc-700 bg-zinc-900 px-1 text-center font-mono text-[10px] text-zinc-200">
+                    {k}
+                  </kbd>
+                ))}
+              </dt>
+              <dd>{what}</dd>
+            </div>
+          ))}
+        </dl>
 
         <div className="mb-1 mt-3 font-mono text-[10px] uppercase tracking-wide text-zinc-500">Brand colors</div>
         <div className="flex flex-wrap gap-1">

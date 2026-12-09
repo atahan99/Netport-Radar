@@ -21,6 +21,8 @@ import SceneAnnouncer from '@/components/SceneAnnouncer';
 import FpsOverlay from '@/components/FpsOverlay';
 import SessionStats from '@/components/SessionStats';
 import { useDiagnosticsStore } from '@/store/diagnostics';
+import { useFlightsStore } from '@/store/flights';
+import { cn } from '@/lib/utils';
 
 // Code-split both heavy views: MapView pulls in the ~2 MB maplibre-gl chunk and
 // GlobeView the ~3 MB three.js chunk, which the entry bundle + first paint
@@ -40,6 +42,7 @@ const GlobeView = lazy(() =>
 
 export default function App() {
   const viewMode = useFiltersStore((s) => s.viewMode);
+  const hasSelection = useFlightsStore((s) => s.selectedFlightId !== null);
   // Live capture by default; demo generator behind VITE_DEMO=1 for offline UI work.
   const demo = import.meta.env.VITE_DEMO === '1';
   useDemoFlights(demo);
@@ -89,12 +92,12 @@ export default function App() {
       </div>
       <Legend />
       <About />
-      {/* Bottom row: tabbed board · docked flight card. Phones stack them
-          (card above, board below) so neither gets squeezed. */}
+      {/* Bottom row: tabbed board · docked flight card. Phones show one at a
+          time: the card takes the board's place while a flight is selected. */}
       {/* Safety net: a bad flight must not blank the whole app via the HUD. */}
       <ErrorBoundary>
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex items-end gap-2 px-4 max-[700px]:flex-col-reverse max-[700px]:items-stretch">
-          <div className="pointer-events-auto shrink-0">
+        <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex items-end gap-2 px-4 max-[640px]:flex-col max-[640px]:items-stretch">
+          <div className={cn('pointer-events-auto shrink-0', hasSelection && 'max-[640px]:hidden')}>
             <Board />
           </div>
           <FlightCard />

@@ -14,7 +14,22 @@ interface BackendStore {
   setBackend: (b: BackendInfo) => void;
   setOnline: (v: boolean) => void;
   setError: (e: { code: string; message: string } | null) => void;
+  // Standing warning the server repeats on every connect (untrusted_binary).
+  notice: string | null;
+  noticeDismissed: boolean;
+  setNotice: (message: string) => void;
+  dismissNotice: () => void;
 }
+
+// Dismissal lasts for the browser session, so a reconnect or reload does not bring the notice back.
+const NOTICE_KEY = 'netport-radar:notice-dismissed';
+const stored = (): boolean => {
+  try {
+    return sessionStorage.getItem(NOTICE_KEY) === '1';
+  } catch {
+    return false; // no storage (tests, privacy mode)
+  }
+};
 
 export const useBackendStore = create<BackendStore>((set) => ({
   backend: null,
@@ -23,4 +38,15 @@ export const useBackendStore = create<BackendStore>((set) => ({
   setBackend: (backend) => set({ backend }),
   setOnline: (online) => set({ online }),
   setError: (error) => set({ error }),
+  notice: null,
+  noticeDismissed: stored(),
+  setNotice: (notice) => set({ notice }),
+  dismissNotice: () => {
+    try {
+      sessionStorage.setItem(NOTICE_KEY, '1');
+    } catch {
+      // dismissed for this page load only
+    }
+    set({ noticeDismissed: true });
+  },
 }));

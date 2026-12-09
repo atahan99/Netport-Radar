@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
-import { Pin, PinOff, X } from 'lucide-react';
+import { Pin, PinOff, ShieldAlert, X } from 'lucide-react';
+import { flagReasons, geoCheckText } from '@/lib/flags';
 import { useFlightsStore } from '@/store/flights';
 import { useFiltersStore } from '@/store/filters';
 import { useTracerouteStore, type Hop } from '@/store/traceroute';
@@ -19,9 +20,10 @@ import { geoPlaceLabel } from '@/lib/geo-display';
 import type { Flight, HomeAirport } from '@/types';
 
 // Width leaves room for the board beside it in the bottom row:
-// 360px board + 2×16px padding + 8px gap + 8px slack (300px board below 900px).
+// 360px board + 2×16px padding + 8px gap + 8px slack (400px board from 1280px, 300px below 900px).
+// Phones: a bottom sheet in the board's place, docked whatever the anchor mode says.
 const CARD_CLASS =
-  'hud-panel pointer-events-auto z-30 w-[340px] max-w-[min(340px,calc(100vw-408px))] overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-950/95 shadow-2xl ring-1 ring-black/40 backdrop-blur-sm max-[900px]:max-w-[min(340px,calc(100vw-348px))] max-[700px]:w-full max-[700px]:max-w-full';
+  'card-sheet hud-panel pointer-events-auto z-30 w-[340px] max-w-[min(340px,calc(100vw-408px))] overflow-hidden rounded-xl border border-zinc-700/80 bg-zinc-950/95 shadow-2xl ring-1 ring-black/40 backdrop-blur-sm min-[1280px]:max-w-[min(340px,calc(100vw-448px))] max-[900px]:max-w-[min(340px,calc(100vw-348px))] max-[640px]:static! max-[640px]:max-h-[70vh] max-[640px]:w-full max-[640px]:max-w-full max-[640px]:transform-none! max-[640px]:overflow-y-auto max-[640px]:opacity-100! max-[640px]:pointer-events-auto!';
 
 interface ScreenPos {
   x: number;
@@ -52,20 +54,6 @@ function Stat({ label, value }: { label: string; value: string }) {
       <div className="font-mono text-[11px] tabular-nums text-zinc-200">{value}</div>
     </div>
   );
-}
-
-// Text (not color alone) so the verdict is readable without seeing the map.
-function geoCheckText(f: Flight): string {
-  if (!f.geoCheck || f.rttMs === undefined)
-    return f.protocol === 'TCP' ? 'Location not checked yet' : `Location not checked (${f.protocol} has no handshake to time)`;
-  const rtt = `RTT ${f.rttMs} ms`;
-  if (f.geoCheck === 'ok') return `✓ ${rtt} — location consistent`;
-  if (f.geoCheck === 'moved') {
-    const said = f.geoCity && f.geoCity !== 'Unknown' ? f.geoCity : f.geoCountry || 'elsewhere';
-    return `✓ ${rtt}. Server name points to ${f.city}; GeoIP said ${said}, which is too far.`;
-  }
-  const said = f.city && f.city !== 'Unknown' ? f.city : f.country;
-  return `⚠ ${rtt} → within ~${Math.round(f.rttMs * 100)} km. GeoIP said ${said || 'elsewhere'}; location unverified.`;
 }
 
 const TRACE_ERRORS: Record<string, string> = {
@@ -127,6 +115,7 @@ function CardBody({
 }) {
   // Demo flights carry scripted RTT verdicts, so the row shows there too.
   const tshark = useBackendStore((s) => s.backend?.capture === 'tshark') || import.meta.env.VITE_DEMO === '1';
+  const reasons = flagReasons(f);
   return (
     <>
       <div className="h-0.5 w-full" style={{ background: 'var(--theme-accent, #3b82f6)' }} />
@@ -178,7 +167,7 @@ function CardBody({
         </div>
         <div className="flex shrink-0 flex-col items-center px-1 leading-none text-zinc-500">
           <span aria-hidden style={{ color: f.liveryColor }}>✈</span>
-          <span className="mt-0.5 text-[9px]">{f.direction === 'inbound' ? '←' : '→'}</span>
+          <span className="mt-0.5 text-[10px]">{f.direction === 'inbound' ? '←' : '→'}</span>
         </div>
         <div className="min-w-0 flex-1 text-right">
           <div className="truncate text-[10px] uppercase tracking-wider text-zinc-500">{f.country} {f.countryFlag}</div>
@@ -194,7 +183,12 @@ function CardBody({
       </div>
       <div className="border-t border-zinc-800/80 px-3 py-1.5 text-[11px] text-zinc-400">
         {!f.isLan && tshark && <div>{geoCheckText(f)}</div>}
-        {f.noDns && <div className="text-zinc-500">⚠ no DNS seen for this address</div>}
+        {reasons.length > 0 && (
+          <div className="mt-0.5 flex items-start gap-1 font-medium text-amber-400">
+            <ShieldAlert aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
+            <span>Security check: {reasons.join(', ')}</span>
+          </div>
+        )}
       </div>
       <Traceroute f={f} />
       <div className="grid grid-cols-4 gap-1 border-t border-zinc-800/80 px-3 py-2 text-center">

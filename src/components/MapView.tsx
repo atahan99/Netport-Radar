@@ -20,13 +20,14 @@ import {
   makeMarkerEl,
   makeMarkerEntry,
   paintMarker,
+  chipText,
   makeDestPinEl,
   makeHomeEl,
   type MarkerEntry,
 } from '@/lib/map-markers';
 import { trailSegmentColor } from '@/lib/trail-color';
 import { mapRef } from '@/lib/view-refs';
-import { geoFlagLabel, destPinLabel } from '@/lib/geo-display';
+import { destPinLabel } from '@/lib/geo-display';
 import { placeChips, chipSize, type ChipBox } from '@/lib/chip-layout';
 import { trailWidth } from '@/lib/trail-width';
 import { aggregateRoutes } from '@/lib/routes';
@@ -72,6 +73,14 @@ export default function MapView() {
     // CARTO/OSM terms require a visible credit on the map itself, so it stays
     // as one small muted line in the corner (full credits are in About).
     map.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-right');
+    // Credit links stay clickable but leave the Tab sequence (About lists them all). The
+    // control rewrites its links when sources change, hence the observer.
+    const untab = () => {
+      for (const a of map.getContainer().querySelectorAll<HTMLElement>('.maplibregl-ctrl-attrib a, .maplibregl-ctrl-attrib summary')) a.tabIndex = -1;
+    };
+    const attribObserver = new MutationObserver(untab);
+    attribObserver.observe(map.getContainer().querySelector('.maplibregl-ctrl-bottom-right')!, { childList: true, subtree: true });
+    untab();
 
     const markers = new Map<string, MarkerEntry>();
     const destBadges = new Map<string, { m: maplibregl.Marker; el: HTMLElement; last: string }>();
@@ -180,7 +189,7 @@ export default function MapView() {
       // so skip the rebuild, setData calls, badge/chip/pin updates entirely.
       let sig = `${selectedFlightId ?? ''}|${filters.trailStyle}|${filters.aggregate}|${filters.theme}`;
       for (const f of rendered) {
-        sig += `|${f.id};${f.phase};${liveProgress(f).toFixed(3)};${f.liveryColor};${f.isLan ? 1 : 0};${Math.round(f.bytesPerSec / 1024)};${f.dstLat},${f.dstLng};${f.geoCheck ?? ''}`;
+        sig += `|${f.id};${f.phase};${liveProgress(f).toFixed(3)};${f.liveryColor};${f.isLan ? 1 : 0};${Math.round(f.bytesPerSec / 1024)};${f.dstLat},${f.dstLng};${f.geoCheck ?? ''};${f.noDns ? 1 : 0}`;
       }
       const sigChanged = sig !== lastOverlaySig;
       if (!sigChanged && !mapMoved) return; // idle: no projection, no rebuild
@@ -208,7 +217,7 @@ export default function MapView() {
           const last = markers.get(f.id)!.last;
           const pt = map.project([last.lng, last.lat]);
           // Chip sits above the plane icon (~10px) with a 4px gap.
-          boxes.push({ id: f.id, x: pt.x, y: pt.y - 12, ...chipSize(`${f.id} ${geoFlagLabel(f)}`) });
+          boxes.push({ id: f.id, x: pt.x, y: pt.y - 12, ...chipSize(chipText(f)) });
         }
         topChips = placeChips(boxes, map.getZoom() >= 5 ? Infinity : TOP_CHIPS + homeAirports.length);
       }
@@ -320,7 +329,7 @@ export default function MapView() {
         if (!badge) {
           const el = document.createElement('div');
           el.style.cssText =
-            'transform:translateY(14px);white-space:nowrap;font:600 9px ui-monospace,monospace;color:rgba(255,255,255,0.75);background:rgba(9,9,11,0.65);border:1px solid rgba(255,255,255,0.12);border-radius:3px;padding:0 3px;pointer-events:none';
+            'transform:translateY(14px);white-space:nowrap;font:600 10px ui-monospace,monospace;color:rgba(255,255,255,0.75);background:rgba(9,9,11,0.65);border:1px solid rgba(255,255,255,0.12);border-radius:3px;padding:0 3px;pointer-events:none';
           const m = new maplibregl.Marker({ element: el }).setLngLat([agg.lng, agg.lat]).addTo(map);
           badge = { m, el, last: '' };
           destBadges.set(country, badge);
@@ -444,6 +453,7 @@ export default function MapView() {
       cancelAnimationFrame(frameRaf);
       hideTip();
       mapRef.current = null;
+      attribObserver.disconnect();
       map.remove();
     };
   }, []);

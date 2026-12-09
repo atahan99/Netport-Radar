@@ -44,6 +44,9 @@ describe('homeRingColor', () => {
   it('VPN is purple, primary is white', () => {
     expect(homeRingColor(true)).toBe('#a78bfa');
     expect(homeRingColor(false)).toBe('#ffffff');
+    // a light globe needs dark ink
+    expect(homeRingColor(true, true)).toBe('#6d28d9');
+    expect(homeRingColor(false, true)).toBe('#18181b');
   });
 });
 

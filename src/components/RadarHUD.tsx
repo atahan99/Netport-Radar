@@ -47,7 +47,14 @@ export default function RadarHUD() {
     // Reduced motion: no sweep; blips drawn steady, refreshed once a second.
     const still = reducedMotion();
 
-    const draw = () => {
+    let tokenAt = 0;
+    const draw = (now = 0) => {
+      // The panel's own accent, re-read twice a second: light panels remap it darker than the theme's.
+      if (now - tokenAt > 500) {
+        tokenAt = now;
+        const token = getComputedStyle(canvas).getPropertyValue('--theme-accent').trim();
+        if (/^#[0-9a-f]{3,6}$/i.test(token)) rgb.current = hexToRgb(token);
+      }
       const [cr, cg, cb] = rgb.current;
       const col = (a: number) => `rgba(${cr},${cg},${cb},${a})`;
       ctx.clearRect(0, 0, S, S);
@@ -122,7 +129,7 @@ export default function RadarHUD() {
       <canvas ref={ref} aria-hidden="true" className="mx-auto" style={{ width: S, height: S, display: 'block' }} />
       {/* The app's wordmark lives here, in the accent color (the old centered one sat under the toolbar). */}
       <div
-        className="pointer-events-none absolute inset-x-0 top-2 text-center text-[10px] font-semibold tracking-[0.3em]"
+        className="pointer-events-none absolute inset-x-0 top-1.5 text-center font-display text-[13px] font-semibold leading-none tracking-[0.22em]"
         style={{ color: 'var(--theme-accent, #a1a1aa)' }}
       >
         NETPORT·RADAR

@@ -307,8 +307,12 @@ export default function GlobeView() {
   const destLng = selFlight?.dstLng;
   const destColor = selFlight?.liveryColor;
   const showDestRing = !!selFlight && !selFlight.isLan && selFlight.geoConfidence !== 'none';
+  // Home airports tagged with the theme mode: their ring and label accessors read it,
+  // and the new objects make the layers repaint when the mode flips.
+  const lightGlobe = !!theme.light;
+  const homeLabels = useMemo(() => homeAirports.map((a) => ({ ...a, __light: lightGlobe })), [homeAirports, lightGlobe]);
   const ringData = useMemo(() => {
-    if (!showDestRing || destLat === undefined || destLng === undefined) return homeAirports;
+    if (!showDestRing || destLat === undefined || destLng === undefined) return homeLabels;
     const dest = {
       id: '__dest',
       label: '',
@@ -318,8 +322,8 @@ export default function GlobeView() {
       isVpn: false,
       __color: destColor,
     };
-    return [...homeAirports, dest];
-  }, [homeAirports, showDestRing, destLat, destLng, destColor]);
+    return [...homeLabels, dest];
+  }, [homeLabels, showDestRing, destLat, destLng, destColor]);
 
 
   const customThreeObject = useCallback((d: object) => {
@@ -484,8 +488,9 @@ export default function GlobeView() {
         height={size.h}
         globeImageUrl={null}
         globeMaterial={globeMaterial}
-        backgroundImageUrl="/textures/night-sky-dim.jpg" /* dimmed so planes, not stars, catch the eye */
-        backgroundColor="#000000"
+        /* stars dimmed so planes catch the eye; a light theme gets a pale sky and no stars */
+        backgroundImageUrl={theme.light ? null : '/textures/night-sky-dim.jpg'}
+        backgroundColor={theme.light ? '#dbe9f4' : '#000000'}
         atmosphereColor={theme.atmosphere}
         atmosphereAltitude={theme.atmosphereAlt ?? 0.16}
         /* themed globe — country border strokes over the recolored terrain */
@@ -527,7 +532,7 @@ export default function GlobeView() {
         ringMaxRadius={3}
         ringPropagationSpeed={2}
         ringRepeatPeriod={ringRepeatPeriod}
-        labelsData={homeAirports}
+        labelsData={homeLabels}
         labelLat={ringLat}
         labelLng={ringLng}
         labelText={labelText}

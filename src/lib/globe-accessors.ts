@@ -36,14 +36,16 @@ export const ringLat = (d: object) => (d as HomeAirport).lat;
 export const ringLng = (d: object) => (d as HomeAirport).lng;
 // Home rings pulse slowly; the selected flight's destination beacon faster.
 export const ringRepeatPeriod = (d: object) => ((d as { id?: string }).id === '__dest' ? 900 : 2400);
+// __light: set by GlobeView on a light theme, where white rings and labels would vanish.
+type HomeDatum = HomeAirport & { __light?: boolean };
 export const ringColor = (d: object) => () =>
-  (d as { __color?: string }).__color ?? homeRingColor((d as HomeAirport).isVpn);
+  (d as { __color?: string }).__color ?? homeRingColor((d as HomeDatum).isVpn, (d as HomeDatum).__light);
 
 // three-globe's label font only has ASCII glyphs ("Zürich" rendered as "Z?rich"),
 // so fold accents for the 3D labels. The 2D map keeps the original text.
 export const asciiLabel = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 export const labelText = (d: object) => asciiLabel((d as HomeAirport).label);
-export const labelColor = (d: object) => homeRingColor((d as HomeAirport).isVpn);
+export const labelColor = (d: object) => homeRingColor((d as HomeDatum).isVpn, (d as HomeDatum).__light);
 
 export const pointLat = (d: object) => (d as DestDot).lat;
 export const pointLng = (d: object) => (d as DestDot).lng;

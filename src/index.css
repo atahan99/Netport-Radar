@@ -1,5 +1,22 @@
 @import "tailwindcss";
 
+/* Barlow Condensed (SIL OFL 1.1, licence in public/fonts/OFL.txt). Self-hosted:
+   the app makes no font requests to other hosts. */
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/barlow-condensed-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/barlow-condensed-latin-600-normal.woff2") format("woff2");
+}
+
 /* HUD theme. shadcn semantic tokens mapped to a near-black zinc palette;
    light themes remap panels via .hud-panel further down. */
 :root {
@@ -23,6 +40,36 @@
   --input: 0 0% 24%;
   --ring: 217 91% 60%;
   --radius: 0.5rem;
+
+  /* Departures board: amber on black, the same in every dark theme. Text
+     tokens hold 4.5:1 on --board-bg and on the selected row (--board-row). */
+  --board-bg: #000000;
+  --board-row: #1f1700;
+  --board-ink: #ffb000;
+  --board-dim: #b0822a;
+  --board-rule: #3d2e0a;
+  --board-hold: #ffe45c;
+  --board-descent: #ff8a4c;
+  --board-flag: #ff5f3d;
+  --board-flag-ink: #000000;
+  /* Home and VPN exit labels on the 2D map. */
+  --home-ink: #ffffff;
+  --home-vpn: #a78bfa;
+  --label-halo: #000000;
+}
+[data-theme-mode='light'] {
+  --board-bg: #fffdf6;
+  --board-row: #f3ead2;
+  --board-ink: #3a2a00;
+  --board-dim: #6e5a2c;
+  --board-rule: #d9cba3;
+  --board-hold: #8a5a00;
+  --board-descent: #b93a0a;
+  --board-flag: #b3261e;
+  --board-flag-ink: #ffffff;
+  --home-ink: #18181b;
+  --home-vpn: #6d28d9;
+  --label-halo: #ffffff;
 }
 
 @theme inline {
@@ -49,6 +96,7 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: "Barlow Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
 }
 
 * {
@@ -135,6 +183,30 @@ body {
   }
 }
 
+/* Split-flap: the status cell flips once when its text changes. */
+@keyframes board-flip {
+  0% {
+    transform: rotateX(0);
+  }
+  50% {
+    transform: rotateX(90deg);
+  }
+  100% {
+    transform: rotateX(0);
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.animate-board-flip {
+  animation: board-flip 0.32s ease-in-out;
+}
 .animate-fade-in {
   animation: fade-in 0.2s ease-out;
 }
@@ -228,6 +300,42 @@ body {
   --in-color: #15803d;
 }
 
+/* Departures board. Remaps the zinc scale to the board tokens, as the light
+   panels do above, so the log rows and tabs re-ink without new markup. After
+   the light .hud-panel rule and more specific, so it wins in Arctic too. */
+.hud-panel.fids,
+[data-theme-mode='light'] .hud-panel.fids {
+  background-color: var(--board-bg);
+  border-color: var(--board-rule);
+  color: var(--board-ink);
+  --color-zinc-100: var(--board-ink);
+  --color-zinc-200: var(--board-ink);
+  --color-zinc-300: var(--board-ink);
+  --color-zinc-400: var(--board-dim);
+  --color-zinc-500: var(--board-dim);
+  --color-zinc-800: var(--board-rule);
+  --color-zinc-900: var(--board-row);
+}
+
+/* The global * border colour is unlayered and beats Tailwind's border utilities,
+   so the board's rules are set here. Inline styles (tab underline, log stripe) still win. */
+.hud-panel.fids * {
+  border-color: var(--board-rule);
+}
+
+/* Toolbar control outline: 4:1 on the dark panel, 5.3:1 on the light one. A class
+   for the same reason as above. */
+.strip-control {
+  border-color: #6b6b76;
+}
+
+/* Phones: the flight card is a bottom sheet in the board's place. */
+@media (max-width: 639.98px) {
+  .card-sheet {
+    animation: sheet-up 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+}
+
 /* Dark themes: Tailwind's zinc-500 is 4.1:1 on zinc-950, and it carries the
    HUD's small labels. Nudged to 4.5:1+ (light panels remap it above). */
 :root {
@@ -248,6 +356,30 @@ body {
 }
 .hud-scroll::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Bottom fade while there is more to scroll, gone at the end of the list.
+   Not on panels that scroll themselves: the mask would eat their border. */
+@property --hud-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes hud-fade {
+  0%,
+  92% {
+    --hud-fade: 20px;
+  }
+  100% {
+    --hud-fade: 0px;
+  }
+}
+@supports (animation-timeline: scroll()) {
+  .hud-scroll:not(.hud-panel) {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--hud-fade)), transparent);
+    animation: hud-fade linear both;
+    animation-timeline: scroll(self);
+  }
 }
 
 /* Reduced motion: kill CSS animations/transitions (home ring pulse, board row

@@ -46,9 +46,15 @@ export function onShortcutKey(e: KeyboardEvent): void {
   // Keys typed into an open select (typeahead) or a modal dialog belong to it. The board
   // list and the non-modal panels keep the shortcuts: L must still close the legend.
   if (e.target instanceof Element && e.target.closest('[data-radix-select-viewport],[aria-modal=true]')) return;
+  const typing = isTyping();
+  // ? toggles the legend. It is Shift+/ on most layouts, so it is matched by the key
+  // produced and Shift is not treated as a modifier here.
+  if (e.key === '?' && !typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (!e.repeat) useFiltersStore.getState().toggleLegend();
+    return;
+  }
   // Single-key shortcuts: F filters, L legend, G 2D/3D, A grouping. Never while
   // typing or with a modifier held (Shift+F is the dev FPS overlay).
-  const typing = isTyping();
   if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
     if (e.repeat) return; // a held key must not flip a toggle at the repeat rate
     const f = useFiltersStore.getState();

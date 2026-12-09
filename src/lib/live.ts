@@ -158,8 +158,11 @@ export function useLiveFlights(enabled: boolean): void {
           downloadFile(msg.ndjson, 'application/x-ndjson', 'ndjson');
         } else if (msg.type === 'error') {
           // Fatal (blocking overlay) + sticky banner codes hold the error field;
+          // the standing root-binary warning is a notice the user dismisses once;
           // transient capture hiccups surface as a self-dismissing toast.
-          if (
+          if (msg.code === 'untrusted_binary') {
+            backend.setNotice(msg.message);
+          } else if (
             FATAL_CODES.has(msg.code) ||
             msg.code === 'capture_permission' ||
             msg.code === 'capture_dead'

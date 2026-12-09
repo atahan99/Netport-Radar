@@ -17,6 +17,11 @@ test('demo mode renders and the main controls work', async ({ page }) => {
   const rows = page.getByRole('option');
   await expect(rows.first()).toBeVisible({ timeout: 20_000 });
 
+  // The scripted demo flights include flagged ones; the board marks them and says why.
+  const flagged = page.getByRole('option', { name: /security check: / }).first();
+  await expect(flagged).toBeVisible();
+  await expect(flagged).toContainText('SECURITY CHECK');
+
   // Keyboard shortcut opens the legend; Esc closes it.
   await page.locator('body').click({ position: { x: 700, y: 300 } });
   await page.keyboard.press('l');

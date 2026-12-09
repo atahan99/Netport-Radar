@@ -33,7 +33,7 @@ export function placeChips(candidates: ChipBox[], max = Infinity): Set<string> {
   return out;
 }
 
-// Rough chip size for 9px monospace text with 4px padding.
+// Rough chip size for 10px monospace text with 4px padding.
 export function chipSize(text: string): { w: number; h: number } {
-  return { w: text.length * 5.6 + 10, h: 14 };
+  return { w: text.length * 6.2 + 10, h: 15 };
 }

@@ -25,9 +25,10 @@ export const PHASE_META: Record<FlightPhase, PhaseMeta> = {
   },
   cruise: {
     label: 'CRUISE',
-    textClass: 'text-emerald-400',
-    badgeClass: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
-    hex: '#34d399',
+    // The normal state: kept neutral so hold, descent and flags stand out.
+    textClass: 'text-zinc-300',
+    badgeClass: 'border-zinc-500/30 bg-zinc-500/10 text-zinc-200',
+    hex: '#a1a1aa',
     meaning: 'data flowing',
   },
   hold: {

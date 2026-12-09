@@ -7,6 +7,7 @@ import { useFlightsStore } from '../src/store/flights';
 import { useConnectionStore } from '../src/store/connection';
 import { useTracerouteStore } from '../src/store/traceroute';
 import { useBackendStore } from '../src/store/backend';
+import { useToastStore } from '../src/store/toasts';
 import { makeFlight } from './helpers';
 import { flightEndpoints } from '../src/lib/arc';
 
@@ -285,6 +286,24 @@ describe('useLiveFlights reconnect', () => {
     expect(useBackendStore.getState().error?.code).toBe('capture_dead');
     ws.message({ type: 'batch', events: [{ event: 'opened', flight: makeFlight({ id: 'NEW' }) }] });
     expect(useBackendStore.getState().error).toBeNull();
+  });
+
+  it('routes untrusted_binary to the standing notice, other unknown codes to a toast', () => {
+    useToastStore.setState({ toasts: [] });
+    renderHook(() => useLiveFlights(true));
+    const ws = FakeWS.instances[0];
+    ws.open();
+    ws.message({ type: 'error', code: 'untrusted_binary', message: 'root runs a replaceable tshark' });
+    expect(useBackendStore.getState().notice).toBe('root runs a replaceable tshark');
+    expect(useBackendStore.getState().error).toBeNull();
+    expect(useToastStore.getState().toasts).toEqual([]);
+    // An init (every connect) clears errors but leaves the notice alone.
+    ws.message({ type: 'init', homeAirports: [], backend: { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: [] }, flights: [] });
+    expect(useBackendStore.getState().notice).toBe('root runs a replaceable tshark');
+    ws.message({ type: 'error', code: 'capture_error', message: 'hiccup' });
+    expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['hiccup']);
+    useBackendStore.setState({ notice: null });
+    useToastStore.setState({ toasts: [] });
   });
 
   it('init retires flights missing from the snapshot and clears traceroutes', () => {

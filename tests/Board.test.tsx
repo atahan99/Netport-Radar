@@ -53,6 +53,56 @@ describe('<Board> tabs', () => {
     expect(text).toContain('8.8.4.4');
   });
 
+  it('shows time, short callsign, destination, process and status per row', () => {
+    const startedAt = new Date(2026, 0, 5, 14, 32, 9).getTime();
+    useFlightsStore.setState({
+      flights: [makeFlight({ id: 'CHR-4F2A', hostname: 'api.example.com', process: 'chrome', port: 8443, phase: 'hold', startedAt })],
+    });
+    render(<Board />);
+    const row = screen.getByRole('option');
+    const cells = [...row.children].map((c) => c.textContent);
+    expect(cells.slice(0, 5)).toEqual(['14:32', '4F2A', 'api.example.com', '8443', 'HOLD']);
+    expect(cells[5]).toContain('chrome');
+    expect(row.getAttribute('aria-label')).toContain('port 8443');
+    expect(row.querySelector('[data-status]')!.getAttribute('aria-label')).toBeNull();
+  });
+
+  it('a flagged flow reads SECURITY CHECK with an icon and says why', () => {
+    useFlightsStore.setState({
+      flights: [
+        makeFlight({ id: 'CRL-0001', noDns: true, geoCheck: 'impossible', rttMs: 4, startedAt: 2 }),
+        makeFlight({ id: 'CHR-0002', geoCheck: 'ok', rttMs: 20, startedAt: 1 }),
+      ],
+    });
+    render(<Board />);
+    const [flagged, clean] = screen.getAllByRole('option');
+    const status = flagged.querySelector('[data-status=flag]')!;
+    expect(status.textContent).toBe('SECURITY CHECK');
+    expect(status.querySelector('svg')).toBeTruthy();
+    expect(status.getAttribute('aria-label')).toBe('Security check: no DNS seen, impossible pin');
+    expect(flagged.getAttribute('aria-label')).toContain('security check: no DNS seen, impossible pin');
+    // The phase gives up its cell to the flag and moves to the second line.
+    expect(flagged.textContent).toContain('CRUISE');
+    expect(clean.querySelector('[data-status]')!.textContent).toBe('CRUISE');
+    expect(clean.textContent).not.toContain('SECURITY');
+
+    cleanup();
+    useFiltersStore.setState({ boardTab: 'log' });
+    render(<Board />);
+    expect(screen.getByLabelText('Security check: no DNS seen, impossible pin')).toBeTruthy();
+  });
+
+  it('the status cell flips once when it changes, not on first paint', () => {
+    const f = makeFlight({ id: 'A-1', phase: 'cruise' });
+    useFlightsStore.setState({ flights: [f] });
+    render(<Board />);
+    const status = () => screen.getByRole('option').querySelector('[data-status]')!;
+    expect(status().className).not.toContain('animate-board-flip');
+    act(() => useFlightsStore.setState({ flights: [{ ...f, phase: 'hold' }] }));
+    expect(status().textContent).toBe('HOLD');
+    expect(status().className).toContain('animate-board-flip');
+  });
+
   it('switches tabs with the arrow keys', () => {
     render(<Board />);
     fireEvent.keyDown(screen.getByRole('tab', { name: /departures/i }), { key: 'ArrowRight' });
