@@ -87,7 +87,7 @@ describe('LiveState', () => {
       {
         event: 'updated',
         id: 'A',
-        patch: { geoCheck: 'moved', geoLat: 35, geoLng: 139, geoCity: 'Tokyo', rttMs: 4, noDns: true, dstLat: 50, dstLng: 8 },
+        patch: { geoCheck: 'moved', geoLat: 35, geoLng: 139, geoCity: 'Tokyo', rttMs: 4, noDns: true, beaconMs: 60000, dstLat: 50, dstLng: 8 },
       },
       1,
     );
@@ -95,10 +95,11 @@ describe('LiveState', () => {
     expect(f).toMatchObject({ geoCheck: 'moved', geoLat: 35, geoLng: 139, geoCity: 'Tokyo', rttMs: 4, noDns: true });
     const ep = flightEndpoints({ id: 'primary', label: 'H', lat: 0, lng: 0, ip: '', isVpn: false } as never, f);
     expect([ep.endLat, ep.endLng]).toEqual([50, 8]);
-    s.apply({ event: 'updated', id: 'A', patch: { geoCheck: 'bogus', rttMs: 'x', noDns: 1 } }, 2);
+    s.apply({ event: 'updated', id: 'A', patch: { geoCheck: 'bogus', rttMs: 'x', noDns: 1, beaconMs: '60' } }, 2);
     expect(f.geoCheck).toBe('moved');
     expect(f.rttMs).toBe(4);
     expect(f.noDns).toBe(true);
+    expect(f.beaconMs).toBe(60000);
   });
 
   it('ignores malformed events and flights', () => {

@@ -111,8 +111,8 @@ export default function Legend() {
           <li>LAN traffic orbits home · stealth is semi-transparent</li>
           <li>?? = unknown shelf · ~CC = country-centroid guess</li>
           <li>
-            <span className="text-amber-400">⚠ amber ring</span> or SECURITY CHECK = no DNS seen, or a pin the round-trip
-            time rules out
+            <span className="text-amber-400">⚠ amber ring</span> or SECURITY CHECK = no DNS seen, connections at a
+            regular interval, or a pin the round-trip time rules out
           </li>
         </ul>
 

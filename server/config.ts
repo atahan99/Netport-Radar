@@ -37,5 +37,6 @@ export const WS_MAX_PAYLOAD = 4096; // max inbound client frame size
 // ── Resource bounds (hostile traffic must not grow memory/CPU without limit) ──
 export const MAX_FLOWS = 4000; // tracked flows; beyond this, the most idle flow is evicted
 export const MAX_PTR_INFLIGHT = 32; // concurrent reverse-DNS lookups
+export const MAX_BEACON_KEYS = 2000; // destinations whose connection starts are remembered (least recently used dropped)
 export const WS_SKIP_BUFFERED = 1 << 20; // skip a slow client's batches above 1 MB buffered
 export const WS_DROP_BUFFERED = 8 << 20; // disconnect it above 8 MB

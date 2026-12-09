@@ -72,10 +72,11 @@ describe('<Board> tabs', () => {
       flights: [
         makeFlight({ id: 'CRL-0001', noDns: true, geoCheck: 'impossible', rttMs: 4, startedAt: 2 }),
         makeFlight({ id: 'CHR-0002', geoCheck: 'ok', rttMs: 20, startedAt: 1 }),
+        makeFlight({ id: 'NOD-0003', beaconMs: 60_000, startedAt: 0 }),
       ],
     });
     render(<Board />);
-    const [flagged, clean] = screen.getAllByRole('option');
+    const [flagged, clean, timer] = screen.getAllByRole('option');
     const status = flagged.querySelector('[data-status=flag]')!;
     expect(status.textContent).toBe('SECURITY CHECK');
     expect(status.querySelector('svg')).toBeTruthy();
@@ -85,6 +86,7 @@ describe('<Board> tabs', () => {
     expect(flagged.textContent).toContain('CRUISE');
     expect(clean.querySelector('[data-status]')!.textContent).toBe('CRUISE');
     expect(clean.textContent).not.toContain('SECURITY');
+    expect(timer.querySelector('[data-status=flag]')!.getAttribute('aria-label')).toBe('Security check: regular interval (every 60 s)');
 
     cleanup();
     useFiltersStore.setState({ boardTab: 'log' });

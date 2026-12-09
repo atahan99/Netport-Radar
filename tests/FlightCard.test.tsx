@@ -62,6 +62,9 @@ describe('<FlightCard> location check row', () => {
   it('noDns shows no DNS seen', () => {
     expect(show({ noDns: true })).toContain('no DNS seen');
   });
+  it('beaconMs shows the regular interval and its period', () => {
+    expect(show({ beaconMs: 60_000 })).toContain('Security check: regular interval (every 60 s)');
+  });
 });
 
 describe('<FlightCard> traceroute', () => {

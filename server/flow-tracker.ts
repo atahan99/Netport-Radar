@@ -7,7 +7,8 @@ import { LRUCache } from 'lru-cache';
 import type { Flight, FlightEvent, FlightPhase, HomeAirport } from '../src/types';
 import { classify } from '../src/lib/classify';
 import { liveryColor, normalizeProcess } from '../src/lib/livery';
-import { geoLookup, resolveHostname, type RawPacket } from './capture';
+import type { RawPacket } from './capture';
+import { geoLookup, resolveHostname } from './geo';
 import { lookupProcess } from './process-names';
 import { checkPin, type PinCheck } from './geo-check';
 import {
@@ -20,6 +21,7 @@ import {
   TICK_MS,
   MAX_FLOWS,
   MAX_PTR_INFLIGHT,
+  MAX_BEACON_KEYS,
 } from './config';
 import {
   isLoopback,
@@ -102,6 +104,27 @@ const BPS_WINDOW_S = (BPS_BUCKET_COUNT * TICK_MS) / 1000;
 const STARTUP_GRACE_MS = 120_000;
 const NO_DNS_DELAY_MS = 5_000;
 
+// Regular interval: the last BEACON_STARTS connection starts to one destination are evenly spaced.
+const BEACON_STARTS = 5;
+const BEACON_MIN_MS = 5_000;
+const BEACON_MAX_MS = 3600_000;
+const BEACON_JITTER = 0.15;
+const BEACON_BURST_MS = 1000; // starts closer than this to a noted one are the same start
+// One stray or one missed start leaves no even run for at most this many periods.
+const BEACON_KEEP_PERIODS = 6;
+
+// Each gap is held to the median, not a coefficient of variation: over four gaps
+// a CV under 0.15 still lets one gap be a third longer than the rest.
+function beaconPeriod(starts: number[]): number | undefined {
+  if (starts.length < BEACON_STARTS) return undefined;
+  const gaps = starts.slice(1).map((t, i) => t - starts[i]);
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const even = gaps.every((g) => g >= BEACON_MIN_MS && g <= BEACON_MAX_MS && Math.abs(g - median) <= BEACON_JITTER * median);
+  return even ? Math.round(median) : undefined;
+}
+
 const isEnding = (f: Flow) => f.finRst || f.closedAt !== undefined;
 const EVICTIONS_PER_TICK = 50;
 // Parallel connections remembered per flight (oldest dropped first), so spoofed
@@ -118,6 +141,8 @@ export class FlowTracker {
   private byHost = new Map<string, Flow>(); // host-form storage key (flowKey with host)
   private timer?: ReturnType<typeof setInterval>;
   private dnsIps = new LRUCache<string, true>({ max: 5000, ttl: 24 * 3600_000 });
+  // Connection starts per destination; no ttl, so replay stays on the capture's clock.
+  private beacons = new LRUCache<string, { starts: number[]; periodMs?: number; regularAt: number }>({ max: MAX_BEACON_KEYS });
   private now: () => number;
   private startedAt: number;
 
@@ -249,6 +274,7 @@ export class FlowTracker {
     }
     this.flows.delete(absorbKey);
     this.unindexFlow(absorb);
+    if (!absorb.opened) this.noteStart(keep, absorb.createdAt); // it never reaches the open in tick()
     // Later packets on the absorbed connection (no SNI) keep feeding the keeper.
     for (const t of [this.tupleKey(a), ...absorb.aliases]) this.addAlias(keep, t);
     if (absorb.opened) {
@@ -309,6 +335,7 @@ export class FlowTracker {
     this.flows.clear();
     this.byTuple.clear();
     this.byHost.clear();
+    this.beacons.clear();
     this.startedAt = this.now();
   }
 
@@ -370,7 +397,10 @@ export class FlowTracker {
     const f = flow.flight;
     const tuple = `${localIp}:${localPort}>${remoteIp}:${remotePort}:${p.protocol}`;
     // Another connection joined by host key: its SNI-less packets must find this flow too.
-    if (!this.byTuple.has(tuple)) this.addAlias(flow, tuple);
+    if (!this.byTuple.has(tuple)) {
+      this.addAlias(flow, tuple);
+      this.noteStart(flow, now);
+    }
     if (p.isIPv6) f.isIPv6 = true;
     if (out) f.bytesTx += p.length;
     else f.bytesRx += p.length;
@@ -604,6 +634,34 @@ export class FlowTracker {
     flow.bpsBucket = bucket;
   }
 
+  // A new connection (5-tuple) to this flight's destination started at `at`. The
+  // destination is flagged while its last BEACON_STARTS starts are evenly spaced, and
+  // stays flagged over uneven starts until BEACON_KEEP_PERIODS periods pass without an
+  // even run. A flight that got the period keeps it.
+  private noteStart(flow: Flow, at: number): void {
+    const f = flow.flight;
+    if (f.isLan || f.direction !== 'outbound' || f.dstPort === 53) return;
+    // sni only: a reverse-DNS label arrives at no fixed time and its owner sets it.
+    const key = `${canonicalHost(f.sni, f.dstIp) ?? f.dstIp}:${f.dstPort}`;
+    const b = this.beacons.get(key) ?? { starts: [], regularAt: 0 };
+    this.beacons.set(key, b);
+    // A dual-stack race or a pair of parallel connections is one start, or it would hide the rhythm.
+    if (!b.starts.some((s) => Math.abs(s - at) < BEACON_BURST_MS)) {
+      b.starts.push(at);
+      b.starts.sort((x, y) => x - y); // an open reports its creation time, up to DNS_HOLD_MS back
+      if (b.starts.length > BEACON_STARTS) b.starts.shift();
+      const period = beaconPeriod(b.starts);
+      if (period) {
+        b.periodMs = period;
+        b.regularAt = at;
+      } else if (b.periodMs && at - b.regularAt > BEACON_KEEP_PERIODS * b.periodMs) b.periodMs = undefined;
+    }
+    if (b.periodMs && f.beaconMs !== b.periodMs) {
+      f.beaconMs = b.periodMs;
+      if (flow.opened) this.opts.onEvent({ event: 'updated', id: f.id, patch: { beaconMs: f.beaconMs } });
+    }
+  }
+
   private resolveHome(localIp: string): HomeAirport | undefined {
     const homes = this.opts.getHomeAirports();
     return homes.find((h) => h.ip === localIp) ?? homes.find((h) => h.id === 'primary') ?? homes[0];
@@ -691,6 +749,7 @@ export class FlowTracker {
           flow.opened = true;
           flow.launchAt = now;
           f.phase = f.bytesTotal > 0 ? 'cruise' : 'taxi';
+          this.noteStart(flow, flow.createdAt); // at open, not creation: the server name is known by now
           this.opts.onEvent({ event: 'opened', flight: { ...f } });
         }
         continue;

@@ -80,7 +80,7 @@ export default function SessionStats() {
   }, [retired, flights, country])
   const stats = useMemo(() => aggregateSessionStats(all), [all])
   const flagCounts = useMemo(() => {
-    const n: Record<FlagKey, number> = { noDns: 0, pinImpossible: 0, pinUnverified: 0 }
+    const n: Record<FlagKey, number> = { noDns: 0, pinImpossible: 0, pinUnverified: 0, regularInterval: 0 }
     for (const f of all) {
       const flags = flightFlags(f)
       for (const k of FLAG_KEYS) if (flags[k]) n[k]++

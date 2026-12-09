@@ -61,13 +61,14 @@ interface ProcDef {
   asn: string;
   at: string[]; // plausible server cities (DESTINATIONS) — a host never jumps continents at random
   ip?: string; // fixed address for well-known anycast hosts
-  geo?: Partial<Pick<Flight, 'rttMs' | 'geoCheck' | 'geoCity' | 'geoCountry' | 'geoConfidence' | 'noDns'>>; // scripted pin-check verdict
+  geo?: Partial<Pick<Flight, 'rttMs' | 'geoCheck' | 'geoCity' | 'geoCountry' | 'geoConfidence' | 'noDns' | 'beaconMs'>>; // scripted pin-check verdict
 }
 
 // Always seeded first, so the pin check and the security flags are on screen at
 // load: a CDN pin GeoIP put in the US that the server name places in Frankfurt,
-// a hard-coded IP whose GeoIP city is too far for its round-trip time, and a
-// second hard-coded IP with no DNS lookup behind it. They come back now and then.
+// a hard-coded IP whose GeoIP city is too far for its round-trip time, a
+// second hard-coded IP with no DNS lookup behind it, and a metrics agent that
+// connects every 60 s. They come back now and then.
 const SCRIPTED: ProcDef[] = [
   { process: 'chrome', proto: 'HTTPS', port: 443, aircraft: 'widebody', host: 'server-13-32-99-12.fra60.r.cloudfront.net', org: 'Amazon CloudFront', asn: 'AS16509', at: ['Frankfurt'], ip: '13.32.99.12',
     geo: { rttMs: 24.6, geoCheck: 'moved', geoCity: 'Unknown', geoCountry: 'US', geoConfidence: 'city' } },
@@ -75,6 +76,8 @@ const SCRIPTED: ProcDef[] = [
     geo: { rttMs: 18.2, geoCheck: 'impossible', noDns: true } },
   { process: 'python', proto: 'HTTPS', port: 8443, aircraft: 'widebody', host: '198.51.100.23', org: 'Example Transit', asn: 'AS64501', at: ['Singapore'], ip: '198.51.100.23',
     geo: { noDns: true } },
+  { process: 'node', proto: 'HTTPS', port: 443, aircraft: 'widebody', host: 'metrics.example.net', org: 'Example Cloud', asn: 'AS64502', at: ['Amsterdam'],
+    geo: { beaconMs: 60_000 } },
 ];
 
 // Covers all 10 aircraft types (incl. HTTP→narrowbody, ICMP→ambulance, SSH→stealth).

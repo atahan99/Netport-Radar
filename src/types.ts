@@ -5,6 +5,7 @@
 // Shared by the server (bind) and the client (connect).
 export const WS_PORT = 8090;
 // Bump when a ServerMessage changes shape: a page built for another version warns.
+// A new optional Flight field is not a bump: an older page skips it.
 export const PROTOCOL_VERSION = 1;
 
 export const FLIGHT_PHASES = ['taxi', 'cruise', 'hold', 'descent', 'landed'] as const;
@@ -108,6 +109,7 @@ export interface Flight {
   geoCity?: string;
   geoCountry?: string; // GeoIP's country, kept when the pin moved to an airport
   noDns?: boolean;
+  beaconMs?: number; // connections to this destination start at this regular interval
   sni?: string;
 
   // Classification

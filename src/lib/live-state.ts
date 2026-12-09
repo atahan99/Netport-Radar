@@ -42,6 +42,7 @@ const OPTIONAL_PATCH_KEYS: Record<string, string> = {
   geoCity: 'string',
   geoCountry: 'string',
   noDns: 'boolean',
+  beaconMs: 'number',
 };
 
 // Home airports are drawn at lat/lng and labelled; drop entries the render loops can't use.

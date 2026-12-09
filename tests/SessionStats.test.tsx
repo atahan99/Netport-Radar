@@ -38,18 +38,22 @@ describe('SessionStats', () => {
       makeFlight({ id: 'OLD', noDns: true, startedAt: 1 }),
       makeFlight({ id: 'NEW', noDns: true, geoCheck: 'impossible', startedAt: 2 }),
       makeFlight({ id: 'GUESS', geoCheck: 'impossible', geoConfidence: 'country' }),
+      makeFlight({ id: 'TIMER', beaconMs: 60_000 }),
       makeFlight({ id: 'CLEAN', geoCheck: 'ok' }),
     ];
     useFlightsStore.setState({ flights });
     render(<SessionStats />);
     const panel = screen.getByLabelText('Session statistics');
-    expect(panel.textContent).toContain('4 flagged');
+    expect(panel.textContent).toContain('5 flagged');
     fireEvent.click(screen.getByRole('button', { expanded: false }));
     const text = panel.textContent ?? '';
     expect(text.indexOf('Flags')).toBeLessThan(text.indexOf('Top talkers'));
     expect(text).toContain('no DNS seen2');
     expect(text).toContain('impossible pin1');
     expect(text).toContain('pin unverified1');
+    expect(text).toContain('regular interval1');
+    fireEvent.click(screen.getByText('regular interval'));
+    expect(useFlightsStore.getState().selectedFlightId).toBe('TIMER');
     fireEvent.click(screen.getByText('no DNS seen'));
     expect(useFlightsStore.getState().selectedFlightId).toBe('NEW');
     useFlightsStore.setState({ selectedFlightId: null });

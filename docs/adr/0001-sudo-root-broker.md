@@ -69,7 +69,7 @@ What it costs:
   writable by a non-root account (Homebrew on Apple Silicon), anything running
   as that account can replace it and get root on the next start. The broker
   warns (`[security]` log lines and a client notice) and keeps capturing.
-- More moving parts: the socket handoff with its per-boot nonce, the IPC
+- More moving parts: the socket handoff in its root-only directory, the IPC
   protocol, and a decoder process per capture instance.
 
 The accepted risks are listed in [SECURITY.md](../../SECURITY.md).

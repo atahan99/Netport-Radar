@@ -3,8 +3,8 @@
 // drops itself to the invoking user. The broker keeps the two root-only jobs:
 // opening the capture device and polling lsof. It never parses packets itself
 // (see startRawCapture). Each capture instance streams its output to the parent
-// over a private Unix socket (root-owned 0700 dir), prefixed with a per-boot nonce so the
-// parent only decodes streams that came from this broker.
+// over a private Unix socket. Its directory is root-owned 0700, so every
+// stream the parent decodes came from this broker.
 //
 // Parent → broker: init / switch / boost / stop (IPC)
 // Broker → parent: proc / permission / err / notice / dead / restarting / no_backend (IPC),
@@ -29,7 +29,7 @@ export type BrokerOut =
   | { t: 'no_backend' };
 
 export type BrokerIn =
-  | { t: 'init'; backend: CaptureBackend; iface: string; sockPath: string; nonce: string; bin: string; processInfo: boolean }
+  | { t: 'init'; backend: CaptureBackend; iface: string; sockPath: string; bin: string; processInfo: boolean }
   | { t: 'switch'; iface: string }
   | { t: 'boost' } // parent saw an unattributed flow — poll lsof faster
   | { t: 'stop' };
@@ -42,7 +42,6 @@ process.env.PATH = '/usr/sbin:/usr/bin:/sbin:/bin';
 let backend: CaptureBackend = 'tshark';
 let iface = 'en0';
 let sockPath = '';
-let nonce = '';
 let bin = '';
 let processInfo = false;
 let initialized = false;
@@ -55,14 +54,11 @@ let sup: ReturnType<typeof superviseCapture> | null = null;
 const dropUser = process.env.SUDO_USER ?? '';
 const dropUserOk = /^[a-z_][a-z0-9_.-]*$/i.test(dropUser) && dropUser !== 'root';
 
-// Raw capture whose output streams to the parent over the nonce-gated socket.
+// Raw capture whose output streams to the parent over the private socket.
 function spawnRaw(onError: (msg: string) => void): ChildProcess | null {
   const p = startRawCapture(backend, iface, dropUser, bin, processInfo, onError);
   if (!p) return null;
-  const conn = net.createConnection(sockPath, () => {
-    conn.write(`${nonce}\n`);
-    p.stdout!.pipe(conn);
-  });
+  const conn = net.createConnection(sockPath, () => p.stdout!.pipe(conn));
   conn.on('error', (e) => {
     onError(`capture stream: ${e.message}`);
     p.kill();
@@ -103,7 +99,6 @@ process.on('message', (m: BrokerIn) => {
     backend = m.backend;
     iface = m.iface;
     sockPath = m.sockPath;
-    nonce = m.nonce;
     bin = m.bin;
     processInfo = m.processInfo;
     // Owner's decision: warn and keep capturing; refusing would break Homebrew installs.

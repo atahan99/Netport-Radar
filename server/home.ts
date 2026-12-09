@@ -5,7 +5,7 @@
 // NETPORT_HOME_LAT/LNG(/LABEL) skips the lookup entirely.
 
 import type { HomeAirport } from '../src/types';
-import { geoLookup } from './capture';
+import { geoLookup } from './geo';
 
 // Hosts contacted by resolvePrimaryHome — their IPs must never become flights.
 export const HOME_PROBE_HOSTS = ['ipapi.co', 'api.ipify.org'];

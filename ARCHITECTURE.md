@@ -6,7 +6,7 @@ traffic is listed in the [README](README.md#what-leaves-the-machine). The
 threat model is in the [README](README.md#security-design) and the accepted
 risks in [SECURITY.md](SECURITY.md).
 
-![Data flow: the root broker captures raw packets and lsof data, streams pcap over a nonce-gated Unix socket to the unprivileged server, which dissects, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
+![Data flow: the root broker captures raw packets and lsof data, streams pcap over a root-only Unix socket to the unprivileged server, which dissects, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
 
 ## Contents
 
@@ -79,13 +79,14 @@ chosen automatically and the route now uses another one, it sends one
 
 | File | Role |
 | --- | --- |
-| `index.ts` | Entry point: preflight, inline vs brokered capture, control messages, shutdown |
+| `index.ts` | Entry point: preflight, inline vs brokered capture, shutdown |
 | `config.ts` | Ports, bind host, token, timing constants |
-| `capture.ts` | Backend detection, inline capture, the decoder for the broker's stream, line parsers, GeoIP, reverse-DNS cache |
+| `capture.ts` | Backend detection, inline capture, the decoder for the broker's stream, line parsers |
+| `geo.ts` | GeoIP lookup (bundled geoip-lite, or optional MaxMind files), reverse-DNS cache, home-airport clustering of source IPs |
 | `capture-raw.ts` | What the root broker loads: spawns `dumpcap`/`tcpdump` by absolute path, `binaryTrust` ownership check. Node built-ins and project files only |
 | `capture-supervisor.ts` | Keeps one capture process alive: restart once, declare dead after a second death within 30 s and retry every 30 s, stop on permission errors |
 | `priv-broker.ts` | Root broker: raw capture, `lsof`, capture stream to the parent |
-| `pcap-socket.ts` | Parent side of the pcap stream: Unix socket listener with the nonce check |
+| `pcap-socket.ts` | Parent side of the pcap stream: Unix socket listener in a root-owned `0700` directory |
 | `broker-protocol.ts` | Checks the broker applies to messages from the parent |
 | `privdrop.ts` | Drop target from `SUDO_UID`/`SUDO_GID`, `setgid`/`setgroups`/`setuid`, fail-closed checks (uid, supplementary groups) |
 | `home.ts` | Public-IP geolocation for the home airport |
@@ -96,6 +97,7 @@ chosen automatically and the route now uses another one, it sends one
 | `replay.ts` | `NETPORT_PCAP`: reads a capture file with tshark and feeds the tracker on the packet timestamps. `bench.ts` times the tracker with it |
 | `traceroute.ts` | On-demand `traceroute` to one flight's IP, one run at a time |
 | `process-names.ts` | `lsof -i -nP +c0 -FpcuPn` polling (`/usr/sbin/lsof` when present), `proto:port` to process and PID |
+| `control.ts` | Client control messages (`export`, `switch_iface`, `traceroute`): validation, the 2 s rate limits and the replies |
 | `ws.ts` | WsHub: batching, init and error replay, stats broadcast, origin/token gate, 16-client cap, inbound validation |
 | `static.ts` | Static file server for `dist/`, confined to that directory |
 | `logger.ts` | In-memory NDJSON session log (capped at 200k lines) |
@@ -117,12 +119,14 @@ When started through sudo on macOS or Linux, `index.ts` does the following while
 it is still root:
 
 1. Creates a root-owned `0700` directory under `/tmp` and listens on a Unix
-   socket inside it. The listening descriptor keeps accepting after the drop,
-   and no user process can replace the socket path that root later connects
-   to. The broker removes the directory when it exits.
+   socket inside it. The listening descriptor keeps accepting after the drop.
+   Only root can look inside the directory, so no user process can connect to
+   the socket or replace the path that root later connects to. That is the
+   socket's only protection; the stream carries no secret. The broker removes
+   the directory when it exits.
 2. Resolves the capturer (`dumpcap` next to `tshark`, or `tcpdump`) to an
    absolute path, forks the broker and sends it `init` (backend, interface,
-   socket path, a random nonce, that path).
+   socket path, that path).
 3. Drops to `SUDO_UID`/`SUDO_GID` and exits if that fails or leaves it at uid 0
    or with supplementary groups.
 
@@ -136,8 +140,8 @@ imports are limited to Node built-ins and project files, and
 `tests/capture-raw.test.ts` keeps third-party packages out.
 
 For each capture instance the broker starts `dumpcap -w -` (or `tcpdump -Z
-<user>`), connects to the socket, writes the nonce line and pipes the capture
-output after it. The parent checks the nonce and feeds the stream through
+<user>`), connects to the socket and pipes the capture output into it. The
+parent feeds the stream through
 `cat` into `tshark -r /dev/stdin`, running as the user. The tcpdump backend
 uses `-Z` to drop privileges inside tcpdump instead, and its text output is
 parsed directly. [ADR 0002](docs/adr/0002-tshark-reads-a-pipe.md) explains
@@ -294,6 +298,29 @@ port 53 count (mDNS and LLMNR answers can come from anyone on the LAN), after
 loopback and multicast traffic is dropped. They are remembered for 24 h, up
 to 5,000 addresses. The badge is off for the first 2 minutes after
 startup, while the tracker has not yet seen enough DNS traffic.
+
+`beaconMs` marks a flight to a destination that this machine connects to at a
+regular interval, and carries the period. The flow tracker notes the start
+time of every new outbound 5-tuple under the server name (SNI or HTTP Host;
+the IP when there is none) plus the remote port. A connection that joins an
+existing flight is still its own start, but starts less than 1 s apart count
+as one, so an IPv4 and IPv6 race or a pair of parallel connections does not
+hide the rhythm. LAN destinations, port 53 and inbound
+flows are skipped. A destination is flagged when its last 5 starts are evenly
+spaced: every gap between 5 s and 1 h and within 15% of the median gap, which
+becomes the period. The flight that made the fifth start gets the field, and
+so does each later flight to that destination. Uneven starts do not clear the
+flag at once, so one stray or one missed start does no harm. It clears when a
+start arrives more than 6 periods after the last even run. A flight that
+already has the field keeps it. The table holds the 2,000 most recently used
+destinations with 5 timestamps each, and runs on the tracker's clock, so a
+replayed capture gives the same flags. Many legitimate programs poll on a
+timer, so the client words this as "regular interval" and nothing stronger.
+
+The client derives its flags from these fields in `lib/flags.ts` (`noDns`,
+an impossible or unverified pin from `geoCheck`, and the regular interval
+from `beaconMs`). The board, session stats, map chips and flight card all use
+those helpers.
 
 A `traceroute` message carries only a flight id. The server looks the IP up in
 the flow table, checks it is IPv4, and runs `/usr/sbin/traceroute -n -q 1 -w 1

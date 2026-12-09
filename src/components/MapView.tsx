@@ -189,7 +189,7 @@ export default function MapView() {
       // so skip the rebuild, setData calls, badge/chip/pin updates entirely.
       let sig = `${selectedFlightId ?? ''}|${filters.trailStyle}|${filters.aggregate}|${filters.theme}`;
       for (const f of rendered) {
-        sig += `|${f.id};${f.phase};${liveProgress(f).toFixed(3)};${f.liveryColor};${f.isLan ? 1 : 0};${Math.round(f.bytesPerSec / 1024)};${f.dstLat},${f.dstLng};${f.geoCheck ?? ''};${f.noDns ? 1 : 0}`;
+        sig += `|${f.id};${f.phase};${liveProgress(f).toFixed(3)};${f.liveryColor};${f.isLan ? 1 : 0};${Math.round(f.bytesPerSec / 1024)};${f.dstLat},${f.dstLng};${f.geoCheck ?? ''};${f.noDns ? 1 : 0};${f.beaconMs ?? ''}`;
       }
       const sigChanged = sig !== lastOverlaySig;
       if (!sigChanged && !mapMoved) return; // idle: no projection, no rebuild

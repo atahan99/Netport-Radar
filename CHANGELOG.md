@@ -4,6 +4,16 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 
 ## Unreleased
 
+### Added
+- A "regular interval" security flag. A flight is flagged when this machine
+  has opened at least 5 connections to the same destination (server name or
+  IP, plus port) with even spacing: every gap between 5 seconds and 1 hour and
+  within 15% of the median gap. The flag shows the period, for example
+  "regular interval (every 60 s)". Update checks, heartbeats, telemetry and
+  mail sync also connect on a timer, so the flag is a prompt to look and
+  nothing more. The new optional `beaconMs` field on a flight does not change
+  the protocol version.
+
 ### Changed
 - Six themes replace the eight: Midnight (default), Slate, Daylight, Terminal,
   Earth and Neon. A theme now sets the map, the panels, the board and the
@@ -18,6 +28,17 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 - Roads and rail keep the base map's own colours in every theme. Before, the
   recoloured themes drew them in the border colour.
 - The theme list in the toolbar follows the theme, as the other panels do.
+- CI's `docker` job also runs the image as root with the broker active and
+  checks that a request becomes a flight, that `dumpcap` runs as root and that
+  `tshark` and the server do not. The sudo path on Linux had no test before.
+- The pcap socket no longer uses a nonce. The socket is in a root-owned `0700`
+  directory that is created before the privilege drop, so only root can
+  connect to it, and the nonce guarded nothing a non-root process could reach.
+- GeoIP, reverse DNS and home-airport detection moved from
+  `server/capture.ts` to `server/geo.ts`. No behaviour change.
+- The handler for client control messages (`export`, `switch_iface`,
+  `traceroute`) moved from `main()` to `server/control.ts` and has unit tests
+  for its rate limits and replies. No behaviour change.
 
 ### Fixed
 - The 3D globe drew land in the theme's water colour and oceans in its land

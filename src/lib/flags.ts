@@ -4,7 +4,7 @@
 
 import type { Flight } from '@/types';
 
-export const FLAG_KEYS = ['noDns', 'pinImpossible', 'pinUnverified'] as const;
+export const FLAG_KEYS = ['noDns', 'pinImpossible', 'pinUnverified', 'regularInterval'] as const;
 export type FlagKey = (typeof FLAG_KEYS)[number];
 export type FlightFlags = Record<FlagKey, boolean>;
 
@@ -12,9 +12,10 @@ export const FLAG_LABELS: Record<FlagKey, string> = {
   noDns: 'no DNS seen',
   pinImpossible: 'impossible pin',
   pinUnverified: 'pin unverified',
+  regularInterval: 'regular interval',
 };
 
-type FlagFields = Pick<Flight, 'noDns' | 'geoCheck' | 'geoConfidence'>;
+type FlagFields = Pick<Flight, 'noDns' | 'geoCheck' | 'geoConfidence' | 'beaconMs'>;
 
 // The RTT rules out where GeoIP put the pin. A city-level claim is then wrong
 // (impossible); a country centroid was only ever a guess (unverified).
@@ -24,15 +25,21 @@ export function flightFlags(f: FlagFields): FlightFlags {
     noDns: f.noDns === true,
     pinImpossible: tooFar && f.geoConfidence === 'city',
     pinUnverified: tooFar && f.geoConfidence !== 'city',
+    regularInterval: f.beaconMs !== undefined,
   };
 }
 
 export function flagReasons(f: FlagFields): string[] {
   const flags = flightFlags(f);
-  return FLAG_KEYS.filter((k) => flags[k]).map((k) => FLAG_LABELS[k]);
+  return FLAG_KEYS.filter((k) => flags[k]).map((k) =>
+    k === 'regularInterval' ? `${FLAG_LABELS[k]} (every ${fmtPeriod(f.beaconMs!)})` : FLAG_LABELS[k],
+  );
 }
 
-export const isFlagged = (f: FlagFields): boolean => f.noDns === true || f.geoCheck === 'impossible';
+const fmtPeriod = (ms: number) => (ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
+
+export const isFlagged = (f: FlagFields): boolean =>
+  f.noDns === true || f.geoCheck === 'impossible' || f.beaconMs !== undefined;
 
 // Text (not color alone) so the verdict is readable without seeing the map.
 export function geoCheckText(f: Flight): string {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { detectHomeAirports, type GeoInfo } from '../server/capture';
+import { detectHomeAirports, type GeoInfo } from '../server/geo';
 import { greatCircleKm } from '../src/lib/interpolate';
 
 const geo = new Map<string, GeoInfo>();

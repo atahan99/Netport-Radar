@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 
 // Keep reverse-DNS + process lookup off the network / OS so tests are hermetic.
 vi.mock('dns/promises', () => ({ reverse: vi.fn().mockRejectedValue(new Error('no dns')) }));
-vi.mock('../server/capture', async (orig) => ({
-  ...(await orig<typeof import('../server/capture')>()),
+vi.mock('../server/geo', async (orig) => ({
+  ...(await orig<typeof import('../server/geo')>()),
   geoLookup: (ip: string) =>
     ip === '8.8.8.8' || ip === '9.9.9.9'
       ? { lat: 35.7, lng: 139.7, country: 'JP', city: 'Tokyo', org: 'X', asn: '1', confidence: 'city' }
@@ -945,5 +945,129 @@ describe('noDns', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(noDnsPatches(events)).toEqual([]);
     tracker.stop();
+  });
+});
+
+describe('regular interval (beaconMs)', () => {
+  const S = 1000;
+  // Each start is a new 5-tuple; the tick 2 s later opens it (no host) on the injected clock.
+  const run = (extra: Partial<RawPacket> = {}) => {
+    let t = 1_000_000;
+    let port = 40000;
+    const r = setup({ now: () => t });
+    const start = (at: number, over: Partial<RawPacket> = {}) => {
+      t = 1_000_000 + at;
+      r.tracker.ingest(pkt({ srcPort: port++, ...extra, ...over }));
+      t += 2000;
+      r.tracker.tick();
+    };
+    // beaconMs of each opened flight, in order
+    const seen = () => r.events.flatMap((e) => (e.event === 'opened' ? [e.flight.beaconMs] : []));
+    const every = (gaps: number[]) => {
+      let at = 0;
+      start(at);
+      for (const g of gaps) start((at += g));
+      return seen();
+    };
+    return { ...r, start, seen, every };
+  };
+
+  it('flags at the 5th evenly spaced start, and later flights to the same destination', () => {
+    const { start, seen } = run();
+    for (let i = 0; i < 4; i++) start(i * 60 * S);
+    expect(seen()).toEqual([undefined, undefined, undefined, undefined]);
+    start(240 * S);
+    start(300 * S);
+    expect(seen().slice(4)).toEqual([60_000, 60_000]);
+  });
+
+  it('allows gaps within 15% of the median and no more', () => {
+    expect(run().every([60 * S, 60 * S, 60 * S, 68.9 * S]).at(-1)).toBe(60_000);
+    expect(run().every([60 * S, 60 * S, 60 * S, 69.1 * S]).at(-1)).toBeUndefined();
+    expect(run().every([60 * S, 51.1 * S, 60 * S, 60 * S]).at(-1)).toBe(60_000);
+    expect(run().every([60 * S, 50.9 * S, 60 * S, 60 * S]).at(-1)).toBeUndefined();
+    expect(run().every([20 * S, 90 * S, 45 * S, 130 * S]).at(-1)).toBeUndefined();
+  });
+
+  it('needs gaps between 5 s and 1 h', () => {
+    expect(run().every([5 * S, 5 * S, 5 * S, 5 * S]).at(-1)).toBe(5000);
+    expect(run().every([4.9 * S, 4.9 * S, 4.9 * S, 4.9 * S]).at(-1)).toBeUndefined();
+    expect(run().every([3600 * S, 3600 * S, 3600 * S, 3600 * S]).at(-1)).toBe(3_600_000);
+    expect(run().every([3601 * S, 3601 * S, 3601 * S, 3601 * S]).at(-1)).toBeUndefined();
+  });
+
+  it('ignores LAN, DNS and inbound flows, and keeps ports apart', () => {
+    const even = [60 * S, 60 * S, 60 * S, 60 * S];
+    expect(run({ dstIp: '192.168.1.9' }).every(even).at(-1)).toBeUndefined();
+    expect(run({ dstPort: 53, protocol: 'UDP', detectedProtocol: 'DNS' }).every(even).at(-1)).toBeUndefined();
+    const a = run();
+    for (let i = 0; i < 5; i++) a.start(i * 60 * S, { direction: 'inbound', srcIp: '8.8.8.8', dstIp: '192.168.1.5', srcPort: 443, dstPort: 40000 + i });
+    expect(a.seen()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    const b = run();
+    for (let i = 0; i < 5; i++) b.start(i * 60 * S, { dstPort: i < 4 ? 443 : 8443 });
+    expect(b.seen()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it('follows the server name across addresses, on a merged flight and on separate ones', () => {
+    // One long flight: each new connection names the host on its first packet and joins it.
+    const a = run({ host: 'poll.example' });
+    for (let i = 0; i < 5; i++) a.start(i * 60 * S, { dstIp: `9.9.9.${i + 1}` });
+    expect(a.seen()).toEqual([undefined]);
+    expect(a.events.flatMap((e) => (e.event === 'updated' && 'beaconMs' in e.patch ? [e.patch.beaconMs] : []))).toEqual([60_000]);
+
+    // Separate flights: SYN without a name, then the name with FIN.
+    let t = 0;
+    const b = setup({ now: () => t });
+    for (let i = 0; i < 5; i++) {
+      const conn = { srcPort: 41000 + i, dstIp: `9.9.9.${i + 1}` };
+      t = 1_000_000 + i * 60 * S;
+      b.tracker.ingest(pkt(conn));
+      b.tracker.ingest(pkt({ ...conn, host: 'poll.example', tcpFin: true }));
+      b.tracker.tick(); // opens
+      b.tracker.tick(); // starts the descent
+      t += 3000;
+      b.tracker.tick(); // lands
+    }
+    expect(b.events.flatMap((e) => (e.event === 'opened' ? [e.flight.beaconMs] : []))).toEqual([undefined, undefined, undefined, undefined, 60_000]);
+  });
+
+  it('counts connections opened together as one start, and ones 5 s apart as two', () => {
+    // Two connections per period, `apart` ms from each other; beaconMs of each opened flight.
+    const pairs = (apart: number) => {
+      let t = 0;
+      const r = setup({ now: () => t });
+      for (let i = 0; i < 5; i++) {
+        t = 1_000_000 + i * 60 * S;
+        r.tracker.ingest(pkt({ srcPort: 42000 + i }));
+        t += apart;
+        r.tracker.ingest(pkt({ srcPort: 43000 + i }));
+        t += 2000;
+        r.tracker.tick();
+      }
+      return r.events.flatMap((e) => (e.event === 'opened' ? [e.flight.beaconMs] : []));
+    };
+    expect(pairs(200)).toEqual([...Array<undefined>(8).fill(undefined), 60_000, 60_000]);
+    expect(pairs(5000).every((b) => b === undefined)).toBe(true);
+  });
+
+  it('survives one stray start, and clears once no even run was seen for 6 periods', () => {
+    const { start, seen } = run();
+    for (let i = 0; i < 5; i++) start(i * 60 * S);
+    start(270 * S); // stray, half a period after the 5th
+    start(300 * S);
+    expect(seen().slice(4)).toEqual([60_000, 60_000, 60_000]);
+    start((240 + 6 * 60) * S); // 6 periods after the last even run (at 240 s): kept
+    expect(seen().at(-1)).toBe(60_000);
+    start((240 + 6 * 60 + 61) * S); // past 6 periods: cleared
+    expect(seen().at(-1)).toBeUndefined();
+  });
+
+  it('remembers a bounded number of destinations', () => {
+    const { start, seen, tracker } = run();
+    for (let i = 0; i < 4; i++) start(i * 60 * S);
+    for (let i = 0; i < 2000; i++) tracker.ingest(pkt({ dstIp: `9.${i >> 8}.${i & 255}.9`, srcPort: 30000 + i }));
+    start(240 * S); // its tick opens the 2000 others, which pushes 8.8.8.8 out before its own 5th start
+    expect(seen().every((b) => b === undefined)).toBe(true);
+    expect((tracker as unknown as { beacons: { size: number } }).beacons.size).toBe(2000);
   });
 });

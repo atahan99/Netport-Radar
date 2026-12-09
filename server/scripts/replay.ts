@@ -23,7 +23,7 @@ import type {
   ServerMessage,
 } from '../../src/types'
 import { PROTOCOL_VERSION } from '../../src/types'
-import { geoLookup } from '../capture'
+import { geoLookup } from '../geo'
 import { liveryColor } from '../../src/lib/livery'
 import { flagEmoji } from '../net-utils'
 import { WS_PORT, BIND_HOST, WS_FLUSH_MS, TOKEN } from '../config'

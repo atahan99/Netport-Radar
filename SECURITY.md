@@ -40,7 +40,10 @@ dissects as root. It is an explicit opt-out and the server logs a warning.
   `tcpdump`, and only switches capture to an interface listed by
   `os.networkInterfaces()`, since dumpcap treats any other name as a file or
   pipe path.
-- The pcap socket handoff (`server/pcap-socket.ts`).
+- The pcap socket handoff (`server/pcap-socket.ts`). The socket sits in a
+  root-owned `0700` directory under `/tmp`, made before the privilege drop, so
+  only root can connect to it. A way for a non-root process to connect is a
+  vulnerability.
 - The WebSocket gate (origin check on loopback, token beyond it, at most 16
   clients at once) and the static file server (`server/ws.ts`,
   `server/static.ts`).

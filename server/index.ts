@@ -7,13 +7,11 @@ import * as os from 'os';
 import net from 'net';
 import { lookup } from 'dns/promises';
 import { writeFileSync, mkdirSync, existsSync, statSync } from 'fs';
-import { randomBytes } from 'crypto';
 import { join } from 'path';
-import type { BackendInfo, ClientMessage, HomeAirport } from '../src/types';
+import type { BackendInfo, HomeAirport } from '../src/types';
 import { greatCircleKm } from '../src/lib/interpolate';
 import {
   detectBackend,
-  detectHomeAirports,
   startCapture,
   startDecoder,
   parseCounters,
@@ -27,11 +25,13 @@ import {
   type RawPacket,
   type Decoder,
 } from './capture';
+import { detectHomeAirports } from './geo';
 import { FlowTracker } from './flow-tracker';
 import { routeMovedAway } from './net-utils';
 import { makeReplay, readPcap, type Replay } from './replay';
 import { runTraceroute, tracerouteActive } from './traceroute';
 import { WsHub } from './ws';
+import { makeClientHandler } from './control';
 import { serveDist } from './static';
 import { resolvePrimaryHome, HOME_PROBE_HOSTS } from './home';
 import { resolveDropTarget, dropPrivileges, assertPrivilegesDropped, type DropTarget } from './privdrop';
@@ -382,9 +382,8 @@ async function main(): Promise<void> {
     // and no user process can touch the path root's broker connects to.
     const sockPath = makeSockPath();
     process.once('exit', () => removeSockDir(sockPath)); // pre-drop failures; the broker removes it otherwise
-    const nonce = randomBytes(16).toString('hex');
     let decoder: Decoder | null = null;
-    const pcapServer = await startPcapReceiver(sockPath, nonce, (sock) => {
+    const pcapServer = await startPcapReceiver(sockPath, (sock) => {
       decoder?.stop(); // a new capture instance (restart / iface switch) replaces the old stream
       decoder = startDecoder(backend, sock, localIps, ingest, (msg) =>
         ws.error('capture_error', msg.slice(0, 200)),
@@ -433,7 +432,7 @@ async function main(): Promise<void> {
     };
     // Resolved once, while still root; the broker spawns this exact path on every restart.
     const bin = resolvedPath(backend === 'tcpdump' ? 'tcpdump' : dumpcapPath());
-    sendBroker({ t: 'init', backend, iface, sockPath, nonce, bin, processInfo: backend === 'tshark' && processInfoSupported() });
+    sendBroker({ t: 'init', backend, iface, sockPath, bin, processInfo: backend === 'tshark' && processInfoSupported() });
     sendProcessBoost = () => sendBroker({ t: 'boost' }); // the broker owns lsof
     dropPrivileges(target); // everything below this line runs as the invoking user
     assertPrivilegesDropped(true);
@@ -488,58 +487,27 @@ async function main(): Promise<void> {
   }
   ws.markReady();
 
-  // Control messages are cheap to send and expensive to serve (capture
-  // restart + a geolocation request; a 200k-line export). One of each per 2s,
-  // per connection, so one spamming client can't starve the others. Traceroute
-  // is one-at-a-time hub-wide anyway; an export build blocks the event loop and
-  // a switch changes global state, so those two share one hub-wide throttle.
-  const lastControlBy = new WeakMap<object, Record<ClientMessage['type'], number>>();
-  const sharedControl: Record<ClientMessage['type'], number> = { export: 0, switch_iface: 0, traceroute: 0 };
-  ws.onClient = (msg, reply, client) => {
-    const now = Date.now();
-    let lastControl = lastControlBy.get(client);
-    if (!lastControl) lastControlBy.set(client, (lastControl = { export: 0, switch_iface: 0, traceroute: 0 }));
-    if (msg.type === 'switch_iface') {
-      if (pcapFile) return; // a replay has no interface
-      // Validate first: a no-op or bad switch must not use up everyone's slot.
-      if (msg.iface === iface) return;
-      if (!getInterfaces().includes(msg.iface)) {
-        reply({ type: 'error', code: 'bad_iface', message: `Unknown interface "${msg.iface.slice(0, 32)}"` });
-        return;
-      }
-    }
-    if (msg.type === 'switch_iface' || msg.type === 'export') lastControl = sharedControl;
-    if (now - lastControl[msg.type] < 2000) {
-      if (msg.type === 'traceroute') reply({ type: 'traceroute_result', id: msg.id, hops: [], error: 'busy' });
-      if (msg.type === 'export') {
-        reply({ type: 'error', code: 'export_busy', message: 'Export not sent: the connection is busy. Try again in a moment.' });
-      }
-      return;
-    }
-    lastControl[msg.type] = now;
-    if (msg.type === 'export') {
-      reply({ type: 'log', ndjson: exportNdjson() });
-    } else if (msg.type === 'switch_iface') {
-      console.log(`[iface] switching to ${msg.iface}`);
+  ws.onClient = makeClientHandler({
+    replay: !!pcapFile,
+    currentIface: () => iface,
+    interfaces: getInterfaces,
+    exportNdjson,
+    switchIface: (next) => {
+      console.log(`[iface] switching to ${next}`);
       tracker.clear();
       resetLog();
       ws.reset();
-      iface = msg.iface;
+      iface = next;
       backendInfo.iface = iface;
       sourceIpHits.clear();
       refreshHome();
       capture.switchTo(iface);
       publishHomes(); // re-derive the VPN flag for the new iface before init goes out
       ws.broadcastInit();
-    } else if (msg.type === 'traceroute') {
-      // The target comes from our own flow table, never from the wire.
-      const flight = tracker.getFlight(msg.id);
-      const { id } = msg;
-      if (!flight) return reply({ type: 'traceroute_result', id, hops: [], error: 'not found' });
-      if (flight.isLan) return reply({ type: 'traceroute_result', id, hops: [], error: 'unsupported' });
-      void runTraceroute(flight.dstIp).then((r) => reply({ type: 'traceroute_result', id, ...r }));
-    }
-  };
+    },
+    getFlight: (id) => tracker.getFlight(id),
+    runTraceroute,
+  });
 
   if (process.env.SERVE_DIST) {
     const distDir = join(import.meta.dirname, '..', 'dist');

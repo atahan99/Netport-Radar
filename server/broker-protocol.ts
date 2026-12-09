@@ -15,7 +15,6 @@ export interface BrokerInitMsg {
   backend?: unknown;
   iface?: unknown;
   sockPath?: unknown;
-  nonce?: unknown;
   bin?: unknown;
   processInfo?: unknown;
 }
@@ -33,7 +32,6 @@ export function validateBrokerInit(m: BrokerInitMsg, canDropUser: boolean): stri
   if (typeof m.backend !== 'string' || !BACKENDS.has(m.backend)) return 'invalid init';
   if (typeof m.iface !== 'string' || !IFACE_RE.test(m.iface)) return 'invalid init';
   if (typeof m.sockPath !== 'string' || !SOCK_PATH_RE.test(m.sockPath)) return 'invalid init';
-  if (typeof m.nonce !== 'string') return 'invalid init';
   if (typeof m.processInfo !== 'boolean') return 'invalid init';
   if (!binOk(m.backend, m.bin)) return `capture binary must be an absolute path to ${CAPTURER[m.backend]}`;
   if (m.backend === 'tcpdump' && !canDropUser) {

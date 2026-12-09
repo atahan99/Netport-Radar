@@ -5,7 +5,6 @@ const ok = {
   backend: 'tshark',
   iface: 'en0',
   sockPath: '/tmp/netport-Ab12cZ/pcap.sock',
-  nonce: 'abc',
   bin: '/opt/homebrew/bin/dumpcap',
   processInfo: false,
 };

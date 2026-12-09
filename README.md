@@ -138,7 +138,7 @@ the file was recorded with `dumpcap --process-info`.
 
 ## How it works
 
-![Data flow: the root broker captures raw packets and lsof data and streams them over a nonce-gated Unix socket to the unprivileged server, which dissects them, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
+![Data flow: the root broker captures raw packets and lsof data and streams them over a root-only Unix socket to the unprivileged server, which dissects them, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
 
 1. Under sudo, a root broker (`server/priv-broker.ts`) runs `dumpcap` and
    `lsof`. It parses nothing.
@@ -180,8 +180,8 @@ With the tcpdump backend, `tcpdump -Z <you>` opens the device as root and drops
 to your user before it parses anything.
 
 - The pcap stream goes over a Unix socket in a fresh root-owned `0700`
-  directory, so your processes can't redirect root's connection. Each
-  connection must open with a per-boot nonce.
+  directory, so only root can connect to it and your processes can't redirect
+  root's connection.
 - The privilege drop fails closed: if `setgid`, `setgroups` or `setuid`
   fails, or the process is still uid 0 or still has supplementary groups, the
   server exits.
@@ -276,8 +276,9 @@ Design notes are in [docs/design/](docs/design/) and decision records in
   flight card with host, process, bytes, the pin check and on-demand
   traceroute (macOS and Linux).
 - Security flags: a "no DNS seen" badge for connections to an IP that no DNS
-  answer mentioned, and dashed "est." pins the round-trip time rules out.
-  Flagged flights show as SECURITY CHECK rows on the board and are marked on
+  answer mentioned, dashed "est." pins the round-trip time rules out, and a
+  "regular interval" flag with the period when connections to one destination
+  start on a steady timer. Flagged flights show as SECURITY CHECK rows on the board and are marked on
   the map and in session stats.
 - Grouped view: one arc per destination country instead of a plane per
   connection.
@@ -337,6 +338,12 @@ Environment variables. Under sudo, put them after `sudo`:
 - The pin check covers TCP on the tshark backend only. Transparent proxies and
   satellite or cellular accelerators answer the handshake locally, which can
   make a correct pin look impossible.
+- The "regular interval" flag is a prompt to look, not a verdict. Update
+  checks, heartbeats, telemetry and mail sync connect on a timer too and get
+  the same flag. It needs 5 connection starts, so at least four periods of
+  observation (four hours for an hourly timer), and only sees periods between
+  5 seconds and 1 hour. It misses a program that varies its timing by more
+  than 15% and one that keeps a single connection open.
 - The Docker image works on Linux hosts only and shows no process names
   (see [Run with Docker](#run-with-docker-linux)).
 - Windows is untested; inline capture only, and no process names (there is no

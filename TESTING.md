@@ -15,8 +15,11 @@ and every pull request:
 A fourth job, `smoke`, runs the Playwright test. A fifth, `docker`, builds the
 image, checks that it refuses to start without its capabilities, starts it
 with the documented flags, checks that every process is uid 1000, and waits
-for a request made by the runner to appear in the WebSocket feed. It is not a
-required check. `release.yml` publishes the image on a version tag. CodeQL runs in its own
+for a request made by the runner to appear in the WebSocket feed. It then runs
+the image as root with `SUDO_UID`, `SUDO_GID` and `SUDO_USER` set, which is
+the sudo path: a request must appear in the feed through the broker, with
+`dumpcap` and the broker as uid 0 and `tshark` and the server as uid 1000. It
+is not a required check. `release.yml` publishes the image on a version tag. CodeQL runs in its own
 workflow (`codeql.yml`) on pushes, pull requests and weekly. Actions are pinned
 to commit SHAs.
 
@@ -30,14 +33,14 @@ npm run test:e2e              # browser smoke test (demo mode, headless Chromium
 ```
 
 The unit tests cover the capture parsers (fixture strings, so CI needs no capture
-tools), the flow tracker's phase machine, parallel-connection merging and
-snapshot, the pin check and airport codes, the traceroute output parser, the
+tools), the flow tracker's phase machine, parallel-connection merging,
+snapshot and regular-interval rule (on an injected clock), the pin check and airport codes, the traceroute output parser, the
 capture supervisor and its 30 s retry, the privilege drop's fail-closed checks,
 the broker's `init` validation, `binaryTrust` and the rule that the broker
 loads no third-party package,
 the WebSocket hub's origin/token gate, 16-client cap, `export_busy` reply,
-`init` protocol version, `stats` broadcast and inbound validation, the static server's path confinement, the pcap socket's
-nonce check, the `lsof` parser and retention, and the live client's reconnect
+`init` protocol version, `stats` broadcast and inbound validation, the control-message handler's rate limits and replies, the static server's path confinement, the pcap socket's
+stream handoff and directory mode, the `lsof` parser and retention, and the live client's reconnect
 and init handling (including a protocol version mismatch and `stats`) against
 a fake WebSocket, the default-route notice decision, and the keyboard shortcuts. A globe test checks that shared
 plane geometry and materials survive three-globe's `dispose`. The board, flight
