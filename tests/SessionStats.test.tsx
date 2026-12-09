@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react';
-import CaptureBanner from '../src/components/CaptureBanner';
+import MetricsStrip from '../src/components/MetricsStrip';
+import About from '../src/components/About';
 import { useBackendStore } from '../src/store/backend';
 import SessionStats from '../src/components/SessionStats';
 import ReconnectingOverlay from '../src/components/ReconnectingOverlay';
@@ -56,18 +57,26 @@ describe('SessionStats', () => {
 });
 
 describe('standing server notice', () => {
-  it('stays until dismissed, then stays away when the server repeats it', () => {
-    render(<CaptureBanner />);
+  it('is a toolbar icon that opens the info card on its Warnings tab', () => {
+    render(
+      <>
+        <MetricsStrip />
+        <About />
+      </>,
+    );
+    expect(screen.queryByLabelText('Security warning')).toBeNull();
     act(() => useBackendStore.getState().setNotice('tshark is replaceable'));
-    expect(screen.getByText('tshark is replaceable')).toBeTruthy();
-    act(() => void vi.advanceTimersByTime(60_000)); // not a self-dismissing toast
-    expect(screen.getByText('tshark is replaceable')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('Dismiss warning'));
     expect(screen.queryByText('tshark is replaceable')).toBeNull();
-    act(() => useBackendStore.getState().setNotice('tshark is replaceable')); // reconnect
+    fireEvent.click(screen.getByLabelText('Security warning'));
+    expect(screen.getByText('tshark is replaceable')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'About' }));
     expect(screen.queryByText('tshark is replaceable')).toBeNull();
-    useBackendStore.setState({ notice: null, noticeDismissed: false });
-    sessionStorage.clear();
+    expect(screen.getByText('Natural Earth')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Security warning')); // back to the warning
+    expect(screen.getByText('tshark is replaceable')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Security warning')); // and closed
+    expect(screen.queryByText('tshark is replaceable')).toBeNull();
+    useBackendStore.setState({ notice: null, showNotice: false });
   });
 });
 

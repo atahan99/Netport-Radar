@@ -76,6 +76,7 @@ one process and `lsof` runs inline.
 | `net-utils.ts` | Address helpers for the flow tracker (loopback, LAN, /64) |
 | `geo-check.ts` | Checks a GeoIP pin against the handshake round-trip time |
 | `airports.ts` | Airport and CDN city codes, read from server names |
+| `replay.ts` | `NETPORT_PCAP`: reads a capture file with tshark and feeds the tracker on the packet timestamps. `bench.ts` times the tracker with it |
 | `traceroute.ts` | On-demand `traceroute` to one flight's IP, one run at a time |
 | `process-names.ts` | `lsof -i -nP +c0 -FpcuPn` polling (`/usr/sbin/lsof` when present), `proto:port` to process and PID |
 | `ws.ts` | WsHub: batching, init and error replay, origin/token gate, 16-client cap, inbound validation |

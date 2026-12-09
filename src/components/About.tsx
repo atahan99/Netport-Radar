@@ -1,5 +1,7 @@
-import { X } from 'lucide-react';
+import { TriangleAlert, X } from 'lucide-react';
 import { useFiltersStore } from '@/store/filters';
+import { useBackendStore } from '@/store/backend';
+import { cn } from '@/lib/utils';
 import { usePanelFocus } from '@/hooks/usePanelFocus';
 import { APP_NAME, REPO_URL } from '@/config';
 
@@ -27,6 +29,9 @@ export default function About() {
   const open = useFiltersStore((s) => s.aboutOpen);
   const setAbout = useFiltersStore((s) => s.setAbout);
   const panelRef = usePanelFocus<HTMLDivElement>(open);
+  const notice = useBackendStore((s) => s.notice);
+  const showNotice = useBackendStore((s) => s.showNotice) && !!notice;
+  const setShowNotice = useBackendStore((s) => s.setShowNotice);
   if (!open) return null;
   const close = () => setAbout(false);
   const version = import.meta.env.VITE_APP_VERSION as string | undefined;
@@ -54,23 +59,55 @@ export default function About() {
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
-        <p className="leading-relaxed text-zinc-400">
-          A read-only network monitor: every connection on this machine is drawn as a flight to the remote IP&apos;s
-          country. Capture and inspection run locally and never touch the traffic.
-        </p>
+        {/* The Warnings tab exists only while the server has a standing warning. */}
+        {notice && (
+          <div role="tablist" aria-label="Info" className="mb-2 flex gap-3 border-b border-zinc-800">
+            {[false, true].map((w) => (
+              <button
+                key={String(w)}
+                role="tab"
+                aria-selected={showNotice === w}
+                onClick={() => setShowNotice(w)}
+                className={cn(
+                  '-mb-px inline-flex items-center gap-1 border-b-2 pb-1 font-mono text-[10px] uppercase tracking-wide outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  showNotice === w ? 'border-current' : 'border-transparent opacity-70 hover:opacity-100',
+                  w ? 'text-amber-400' : 'text-zinc-300',
+                )}
+              >
+                {w && <TriangleAlert aria-hidden className="h-3 w-3" />}
+                {w ? 'Warnings (1)' : 'About'}
+              </button>
+            ))}
+          </div>
+        )}
+        {showNotice ? (
+          <div role="tabpanel" className="space-y-2 leading-relaxed">
+            <p className="break-words text-amber-200">{notice}</p>
+            <p className="text-zinc-500">
+              Capture keeps running. To remove the warning, run without sudo (see the README quick start) or use a
+              root-owned Wireshark install.
+            </p>
+          </div>
+        ) : (
+          <>
+            <p className="leading-relaxed text-zinc-400">
+              A read-only network monitor: every connection on this machine is drawn as a flight to the remote IP&apos;s
+              country. Capture and inspection run locally and never touch the traffic.
+            </p>
 
-
-        <div className="mb-1 mt-3 font-mono text-[10px] uppercase tracking-wide text-zinc-500">Data &amp; sources</div>
-        <ul className="space-y-1">
-          {SOURCES.map((s) => (
-            <li key={s.name} className="flex flex-col">
-              <a href={s.href} target="_blank" rel="noreferrer" className="text-zinc-200 underline-offset-2 hover:underline">
-                {s.name}
-              </a>
-              <span className="text-[11px] text-zinc-500">{s.what}</span>
-            </li>
-          ))}
-        </ul>
+            <div className="mb-1 mt-3 font-mono text-[10px] uppercase tracking-wide text-zinc-500">Data &amp; sources</div>
+            <ul className="space-y-1">
+              {SOURCES.map((s) => (
+                <li key={s.name} className="flex flex-col">
+                  <a href={s.href} target="_blank" rel="noreferrer" className="text-zinc-200 underline-offset-2 hover:underline">
+                    {s.name}
+                  </a>
+                  <span className="text-[11px] text-zinc-500">{s.what}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
 
         <div className="mt-3 flex items-center justify-between border-t border-zinc-800 pt-2 text-[11px] text-zinc-500">
           <span>MIT licensed</span>

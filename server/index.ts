@@ -27,6 +27,7 @@ import {
   type Decoder,
 } from './capture';
 import { FlowTracker } from './flow-tracker';
+import { makeReplay, readPcap, type Replay } from './replay';
 import { runTraceroute, tracerouteActive } from './traceroute';
 import { WsHub } from './ws';
 import { serveDist } from './static';
@@ -142,6 +143,10 @@ async function main(): Promise<void> {
   }
 
   const backend: CaptureBackend = detectBackend();
+  // Replay a capture file through the same pipeline; nothing is captured.
+  const pcapFile = process.env.NETPORT_PCAP;
+  let replay: Replay | undefined;
+  let onFirstClient: (() => void) | undefined; // a replay starts when someone is watching
   // Root runs these binaries (brokered mode), so say exactly which ones.
   if (backend === 'tshark') {
     const v = parseTsharkVersion(tsharkVersionText() ?? '');
@@ -152,12 +157,12 @@ async function main(): Promise<void> {
   } else if (backend === 'tcpdump') {
     console.log(`[capture] tcpdump=${resolvedPath('tcpdump')}`);
   }
-  let iface = process.env.NETPORT_IFACE ?? getDefaultInterface();
+  let iface = pcapFile ? 'replay' : (process.env.NETPORT_IFACE ?? getDefaultInterface());
   const backendInfo: BackendInfo = {
     capture: backend,
     dpiMode: backend === 'tshark' ? 'full' : 'port-based',
     iface,
-    interfaces: getInterfaces(),
+    interfaces: pcapFile ? [iface] : getInterfaces(),
   };
   let homeAirports: HomeAirport[] = [];
 
@@ -184,7 +189,11 @@ async function main(): Promise<void> {
   };
 
   // `tracker` is created below; init only runs once clients connect.
-  const ws = new WsHub(WS_PORT, () => ({ homeAirports, backend: backendInfo, flights: tracker.snapshot() }), {
+  const ws = new WsHub(WS_PORT, () => {
+    onFirstClient?.();
+    onFirstClient = undefined;
+    return { homeAirports, backend: backendInfo, flights: tracker.snapshot() };
+  }, {
     host: BIND_HOST,
     token: TOKEN,
     ready: false, // opened after the privilege drop, below
@@ -242,7 +251,8 @@ async function main(): Promise<void> {
     onSourceIp: (ip) => sourceIpHits.set(ip, (sourceIpHits.get(ip) ?? 0) + 1),
     selfProbeIps,
     tracerouteActive,
-    onProcessMiss,
+    onProcessMiss: pcapFile ? undefined : onProcessMiss, // no live sockets to look up
+    now: pcapFile ? () => replay?.now() ?? Date.now() : undefined,
     onFlowLimit: () => {
       const now = Date.now();
       if (now - lastFlowLimitWarn < 30_000) return; // one notice per 30s, not per packet
@@ -391,11 +401,39 @@ async function main(): Promise<void> {
     };
   }
 
+  // Replay needs no root: drop first, so tshark reads the file as the invoking user.
+  function startReplay(file: string, target: DropTarget | null): CaptureControl {
+    if (target) dropPrivileges(target);
+    assertPrivilegesDropped(!!target);
+    const packets = readPcap(file);
+    if (!packets.length) throw new Error(`no packets in ${file}`);
+    console.log(`[replay] ${file}: ${packets.length} packets over ${((packets.at(-1)!.t - packets[0].t) / 1000).toFixed(1)}s; starts when the page connects`);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    onFirstClient = () => {
+      // Shift the capture to start now: the page animates on the wall clock.
+      const shift = Date.now() - packets[0].t;
+      for (const p of packets) p.t += shift;
+      const r = (replay = makeReplay(packets, ingest, () => tracker.tick()));
+      timer = setInterval(() => {
+        r.advance(Date.now());
+        if (r.done()) {
+          console.log('[replay] end of capture; flights land as they time out');
+          clearInterval(timer);
+          // The capture is over, but the clock and the ticks carry on.
+          timer = setInterval(() => r.advance(Date.now()), 50);
+        }
+      }, 50);
+    };
+    return { switchTo: () => {}, stop: () => clearInterval(timer) };
+  }
+
   const dropTarget = resolveDropTarget();
-  const capture: CaptureControl = dropTarget
-    ? await startBrokeredCapture(dropTarget)
-    : startInlineCapture();
-  if (!dropTarget) {
+  const capture: CaptureControl = pcapFile
+    ? startReplay(pcapFile, dropTarget)
+    : dropTarget
+      ? await startBrokeredCapture(dropTarget)
+      : startInlineCapture();
+  if (!dropTarget && !pcapFile) {
     assertPrivilegesDropped(false);
     if (process.getuid?.() === 0) {
       console.warn('[security] running as root without the broker: packets are dissected as root (see README).');
@@ -415,6 +453,7 @@ async function main(): Promise<void> {
     let lastControl = lastControlBy.get(client);
     if (!lastControl) lastControlBy.set(client, (lastControl = { export: 0, switch_iface: 0, traceroute: 0 }));
     if (msg.type === 'switch_iface') {
+      if (pcapFile) return; // a replay has no interface
       // Validate first: a no-op or bad switch must not use up everyone's slot.
       if (msg.iface === iface) return;
       if (!getInterfaces().includes(msg.iface)) {

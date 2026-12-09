@@ -44,6 +44,15 @@ card, filter panel, filter chips and scene announcer have component tests on
 happy-dom. The map and globe views and the process wiring in `server/index.ts`
 are checked live instead (below).
 
+`tests/replay.test.ts` is the end-to-end test: `tests/fixtures/example-com.pcap`
+(44 packets, one HTTPS and one HTTP request to example.com, recorded inside a
+container so it holds no personal traffic) goes through the real tshark, the
+parser and the flow tracker on the capture's own clock. It checks the DNS,
+HTTPS and HTTP flights and that two runs give the same events. It is skipped
+where tshark is missing. `npm run bench` repeats that capture to 500,000
+packets and times the tracker alone: about 1.9 million packets a second on an
+Apple M-series laptop.
+
 ## Live checks
 
 ### Servers and the WebSocket feed

@@ -65,7 +65,8 @@ export function startRawCapture(
   let proc: ChildProcess;
   if (backend === 'tshark') {
     // Process info lives in pcapng blocks; plain pcap can't carry it.
-    const fmt = processInfo ? ['--process-info', '-F', 'pcapng'] : ['-F', 'pcap'];
+    // -P, not -F pcap: Wireshark 4.0's dumpcap has no -F and exits with its usage text.
+    const fmt = processInfo ? ['--process-info', '-F', 'pcapng'] : ['-P'];
     proc = spawn(bin, ['-i', iface, '-p', '-f', CAPTURE_FILTER, ...fmt, '-q', '-w', '-'], {
       stdio: ['ignore', 'pipe', 'pipe'],
     });

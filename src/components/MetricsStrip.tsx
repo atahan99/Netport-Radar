@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { SlidersHorizontal, Map as MapIcon, Globe, Download, BookOpen, Info, Stethoscope, Waypoints } from 'lucide-react';
+import { SlidersHorizontal, Map as MapIcon, Globe, Download, BookOpen, Info, Stethoscope, TriangleAlert, Waypoints } from 'lucide-react';
 import { cn, downloadFile } from '@/lib/utils';
 import { legendSeen, markLegendSeen } from '@/lib/legend-hint';
 import { useFlightsStore } from '@/store/flights';
@@ -108,6 +108,8 @@ export default function MetricsStrip() {
   const toggleFilterDrawer = useFiltersStore((s) => s.toggleFilterDrawer);
   const toggleLegend = useFiltersStore((s) => s.toggleLegend);
   const toggleAbout = useFiltersStore((s) => s.toggleAbout);
+  const setAbout = useFiltersStore((s) => s.setAbout);
+  const aboutOpen = useFiltersStore((s) => s.aboutOpen);
   // First-visit hint on the legend button. It ends the first time the legend
   // opens, by button or by the L key (recorded below, read back here).
   const legendOpen = useFiltersStore((s) => s.legendOpen);
@@ -130,6 +132,10 @@ export default function MetricsStrip() {
   const dpi = dpiLabel(backend, demo, '…');
   const iface = demo ? 'demo' : backend?.iface ?? '…';
   const online = useBackendStore((s) => s.online);
+  const notice = useBackendStore((s) => s.notice);
+  const showNotice = useBackendStore((s) => s.showNotice);
+  const setShowNotice = useBackendStore((s) => s.setShowNotice);
+  const warningOpen = aboutOpen && showNotice;
   const diagEntries = useDiagnosticsStore((s) => s.entries.length);
   const wsState = useDiagnosticsStore((s) => s.wsState);
   const lastWsClose = useDiagnosticsStore((s) => s.lastWsClose);
@@ -229,9 +235,34 @@ export default function MetricsStrip() {
           <Stethoscope />
         </StripButton>
         <span className="mx-0.5 h-5 w-px bg-zinc-700" aria-hidden="true" />
-        <StripButton onClick={toggleAbout} label="About and sources">
+        <StripButton
+          onClick={() => {
+            setShowNotice(false);
+            if (warningOpen) return; // already open on the warning: switch tabs, stay open
+            toggleAbout();
+          }}
+          label="About and sources"
+        >
           <Info />
         </StripButton>
+        {/* Standing server warning: opens the info card on its Warnings tab. */}
+        {notice && (
+          <button
+            onClick={() => {
+              if (warningOpen) return setAbout(false);
+              setShowNotice(true);
+              if (!aboutOpen) toggleAbout(); // toggle also closes the legend
+            }}
+            aria-label="Security warning"
+            aria-expanded={warningOpen}
+            title="Security warning"
+            className={cn(
+              'flex h-7 w-7 items-center justify-center rounded-md border border-amber-500/70 text-amber-400 shadow-[0_0_8px_1px_rgba(245,158,11,0.55)] outline-none hover:bg-amber-950 focus-visible:ring-2 focus-visible:ring-amber-300 max-lg:h-9 max-lg:w-9 [&_svg]:h-3.5 [&_svg]:w-3.5 max-lg:[&_svg]:h-4 max-lg:[&_svg]:w-4',
+            )}
+          >
+            <TriangleAlert />
+          </button>
+        )}
       </div>
     </div>
     {diagHint && (

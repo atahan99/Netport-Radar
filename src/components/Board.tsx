@@ -153,7 +153,13 @@ export function Board() {
           );
         })}
       </div>
-      <div role="tabpanel" id="board-panel" aria-labelledby={`board-tab-${tab}`}>
+      {/* One fixed height for all three tabs, whatever the row count or the column heads. */}
+      <div
+        role="tabpanel"
+        id="board-panel"
+        aria-labelledby={`board-tab-${tab}`}
+        className="flex h-[min(278px,36vh)] flex-col"
+      >
         {/* Column heads are visual only: each row carries a full spoken label. */}
         {!isLog && (
           <div aria-hidden className={cn(COLS, HEAD, 'border-b border-zinc-800 px-3 py-1')}>
@@ -165,7 +171,7 @@ export function Board() {
           </div>
         )}
         <div
-          className="hud-scroll max-h-[min(252px,32vh)] overflow-y-auto"
+          className="hud-scroll min-h-0 flex-1 overflow-y-auto"
           role="listbox"
           aria-label={active.label}
           onPointerEnter={() => setHold('hover', true)}
@@ -211,7 +217,7 @@ export function Board() {
                 className={cn(
                   'w-full items-baseline border-b border-zinc-800 px-3 py-1.5 text-left font-mono text-[11px] outline-none last:border-b-0 hover:bg-zinc-900/70 focus-visible:bg-zinc-900 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                   selectedId === f.id && 'bg-zinc-900',
-                  isLog ? 'flex gap-2 border-l-2 text-[10px] leading-snug' : COLS,
+                  isLog ? 'flex gap-2 border-l-2 leading-snug' : COLS,
                   isLog && landed && 'opacity-60',
                 )}
                 style={

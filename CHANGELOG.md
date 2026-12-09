@@ -2,6 +2,26 @@
 
 Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 
+## Unreleased
+
+### Added
+- pcap replay: `NETPORT_PCAP=file` plays a capture file through the real
+  tshark, parser and flow tracker with no capture permission. The tracker runs
+  on the packet timestamps, so a file always gives the same flights. A small
+  committed capture backs an end-to-end test, and `npm run bench` times the
+  tracker (about 1.9 million packets a second on an Apple M4 Max).
+
+### Changed
+- The board keeps one size on Departures, Arrivals and Log, whatever the row
+  count, and the log uses the same text size as the other two tabs.
+- The root-binary warning is a glowing warning icon at the end of the toolbar,
+  in place of a banner over the map. It opens the info card on a Warnings tab.
+
+### Fixed
+- Under sudo with Wireshark 4.0 (Debian 12), nothing was captured: the root
+  broker passed `dumpcap` an option that version does not have. It now uses
+  `-P`, which old and new versions accept.
+
 ## 0.6.0 (2026-12-09)
 
 ### Added

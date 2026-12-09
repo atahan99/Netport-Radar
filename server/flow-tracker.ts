@@ -84,6 +84,8 @@ export interface FlowTrackerOpts {
   onProcessMiss?: () => void;
   // The flow table is full and a new flow was dropped (throttle downstream).
   onFlowLimit?: () => void;
+  // Replay: the capture's own clock. The caller then drives tick() as that clock advances.
+  now?: () => number;
 }
 
 // Only poke the poller for flows younger than this — if lsof hasn't seen the
@@ -114,12 +116,15 @@ export class FlowTracker {
   // packet. Only open flows live here — closed flows are unindexed in close().
   private byTuple = new Map<string, Flow>(); // literal 5-tuple of flow.flight
   private byHost = new Map<string, Flow>(); // host-form storage key (flowKey with host)
-  private timer: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setInterval>;
   private dnsIps = new LRUCache<string, true>({ max: 5000, ttl: 24 * 3600_000 });
-  private startedAt = Date.now();
+  private now: () => number;
+  private startedAt: number;
 
   constructor(private opts: FlowTrackerOpts) {
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.now = opts.now ?? Date.now;
+    this.startedAt = this.now();
+    if (!opts.now) this.timer = setInterval(() => this.tick(), TICK_MS);
   }
 
   stop() {
@@ -226,7 +231,7 @@ export class FlowTracker {
     if (a.isIPv6) k.isIPv6 = true;
     keep.lastPacketAt = Math.max(keep.lastPacketAt, absorb.lastPacketAt);
     // Merge throughput rings — align both to the current bucket, then add.
-    const now = Date.now();
+    const now = this.now();
     this.advanceBpsRing(keep, now);
     this.advanceBpsRing(absorb, now);
     for (let i = 0; i < BPS_BUCKET_COUNT; i++) keep.bpsBuckets[i] += absorb.bpsBuckets[i];
@@ -300,7 +305,7 @@ export class FlowTracker {
     this.flows.clear();
     this.byTuple.clear();
     this.byHost.clear();
-    this.startedAt = Date.now();
+    this.startedAt = this.now();
   }
 
   ingest(p: RawPacket): void {
@@ -338,7 +343,7 @@ export class FlowTracker {
     );
 
     let flow = existing;
-    const now = Date.now();
+    const now = this.now();
     if (!flow) {
       // Bounded: a port scan or spoofed flood must not grow memory without
       // limit, nor lock real traffic out — evict one flow to make room.
@@ -612,7 +617,7 @@ export class FlowTracker {
     if (!proc) {
       // Young flow with no attribution → boost the lsof cadence. First miss
       // only — re-noting on every tick kept the boost window refreshed forever.
-      if (!flow.missNoted && Date.now() - flow.createdAt < PROCESS_MISS_WINDOW_MS) {
+      if (!flow.missNoted && this.now() - flow.createdAt < PROCESS_MISS_WINDOW_MS) {
         flow.missNoted = true;
         this.opts.onProcessMiss?.();
       }
@@ -650,9 +655,9 @@ export class FlowTracker {
     if (flow.opened) this.opts.onEvent({ event: 'phase', id: flow.flight.id, phase });
   }
 
-  private tick(): void {
+  tick(): void {
     this.evictionsThisTick = 0;
-    const now = Date.now();
+    const now = this.now();
     for (const [key, flow] of this.flows) {
       const f = flow.flight;
 
@@ -757,7 +762,7 @@ export class FlowTracker {
 
   private close(flow: Flow): void {
     const f = flow.flight;
-    flow.closedAt = Date.now();
+    flow.closedAt = this.now();
     this.unindexFlow(flow); // closed flows must never be served by the indexes
     f.phase = 'landed';
     this.opts.onEvent({

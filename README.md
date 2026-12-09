@@ -120,6 +120,22 @@ npm install
 npm run dev:demo          # simulated flights on http://localhost:5173
 ```
 
+### Replay a capture file
+
+```bash
+npm run build
+NETPORT_PCAP=tests/fixtures/example-com.pcap npm run serve
+```
+
+This plays a pcap or pcapng file through the same tshark, parser and flow
+tracker as a live capture, at the speed it was recorded. It needs tshark but no
+capture permission, and under sudo the server drops to your user before it
+reads the file. The replay starts when the page connects and plays once. The
+flow tracker runs on the packet timestamps, so the same file always gives the
+same flights. Flights leave from your current location; the capturing host is
+taken to be the address on the most packets, and process names appear only if
+the file was recorded with `dumpcap --process-info`.
+
 ## How it works
 
 ![Data flow: the root broker captures raw packets and lsof data and streams them over a nonce-gated Unix socket to the unprivileged server, which dissects them, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
@@ -296,6 +312,7 @@ Environment variables. Under sudo, put them after `sudo`:
 | `NETPORT_HOME_LAT`, `NETPORT_HOME_LNG`, `NETPORT_HOME_LABEL` | Home location; skips the public-IP lookup. |
 | `NETPORT_MMDB_CITY`, `NETPORT_MMDB_ASN` | Paths to MaxMind GeoLite2 City and ASN databases. |
 | `NETPORT_IFACE` | Capture interface (default: the default route's). |
+| `NETPORT_PCAP` | Replay this capture file instead of capturing. |
 | `NETPORT_BACKEND` | Force `tshark` or `tcpdump`. |
 | `NETPORT_SESSION_LOG` | Directory to write the session log to on shutdown. |
 | `NETPORT_NO_PRIVDROP` | Under sudo, keep one root process instead of the broker. |
@@ -339,7 +356,6 @@ The full list of accepted risks is in [SECURITY.md](SECURITY.md).
 
 Planned:
 
-- pcap replay from a committed capture file, with an end-to-end test.
 - Capture health stats in the UI.
 - A hosted demo page.
 
