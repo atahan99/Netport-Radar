@@ -35,12 +35,13 @@ snapshot, the pin check and airport codes, the traceroute output parser, the
 capture supervisor and its 30 s retry, the privilege drop's fail-closed checks,
 the broker's `init` validation, `binaryTrust` and the rule that the broker
 loads no third-party package,
-the WebSocket hub's origin/token gate, 16-client cap, `export_busy` reply and
-inbound validation, the static server's path confinement, the pcap socket's
+the WebSocket hub's origin/token gate, 16-client cap, `export_busy` reply,
+`init` protocol version, `stats` broadcast and inbound validation, the static server's path confinement, the pcap socket's
 nonce check, the `lsof` parser and retention, and the live client's reconnect
-and init handling against a fake WebSocket, and the keyboard shortcuts. A globe test checks that shared
+and init handling (including a protocol version mismatch and `stats`) against
+a fake WebSocket, the default-route notice decision, and the keyboard shortcuts. A globe test checks that shared
 plane geometry and materials survive three-globe's `dispose`. The board, flight
-card, filter panel, filter chips and scene announcer have component tests on
+card, filter panel, filter chips, session stats (with the Capture block) and scene announcer have component tests on
 happy-dom. The map and globe views and the process wiring in `server/index.ts`
 are checked live instead (below).
 

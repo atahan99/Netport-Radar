@@ -16,6 +16,7 @@ import {
   detectHomeAirports,
   startCapture,
   startDecoder,
+  parseCounters,
   resolvedPath,
   tsharkPath,
   tsharkVersionText,
@@ -27,6 +28,7 @@ import {
   type Decoder,
 } from './capture';
 import { FlowTracker } from './flow-tracker';
+import { routeMovedAway } from './net-utils';
 import { makeReplay, readPcap, type Replay } from './replay';
 import { runTraceroute, tracerouteActive } from './traceroute';
 import { WsHub } from './ws';
@@ -158,6 +160,8 @@ async function main(): Promise<void> {
     console.log(`[capture] tcpdump=${resolvedPath('tcpdump')}`);
   }
   let iface = pcapFile ? 'replay' : (process.env.NETPORT_IFACE ?? getDefaultInterface());
+  const autoIface = !pcapFile && !process.env.NETPORT_IFACE;
+  let lastDefault = iface; // the default route as last seen by the 10s timer
   const backendInfo: BackendInfo = {
     capture: backend,
     dpiMode: backend === 'tshark' ? 'full' : 'port-based',
@@ -242,6 +246,11 @@ async function main(): Promise<void> {
   };
 
   let lastFlowLimitWarn = 0;
+  // Capture health counters for the periodic stats message.
+  let packets = 0;
+  let lastPacketAt: number | null = null;
+  let tableFull = 0;
+  let restarts = 0;
   const tracker = new FlowTracker({
     getHomeAirports: () => homeAirports,
     onEvent: (e) => {
@@ -254,6 +263,7 @@ async function main(): Promise<void> {
     onProcessMiss: pcapFile ? undefined : onProcessMiss, // no live sockets to look up
     now: pcapFile ? () => replay?.now() ?? Date.now() : undefined,
     onFlowLimit: () => {
+      tableFull++;
       const now = Date.now();
       if (now - lastFlowLimitWarn < 30_000) return; // one notice per 30s, not per packet
       lastFlowLimitWarn = now;
@@ -264,6 +274,8 @@ async function main(): Promise<void> {
 
   // Packets flowing again means capture recovered from any earlier capture error.
   const ingest = (p: RawPacket) => {
+    packets++;
+    lastPacketAt = Date.now();
     ws.clearError();
     tracker.ingest(p);
   };
@@ -289,7 +301,35 @@ async function main(): Promise<void> {
     localIps.clear();
     for (const ip of now) localIps.add(ip);
     publishHomes();
+    // Auto-selected interface only: tell the user once per route change, never switch for them.
+    if (autoIface) {
+      const def = getDefaultInterface();
+      if (routeMovedAway(lastDefault, def, iface)) {
+        backendInfo.interfaces = getInterfaces(); // a VPN's interface may be newer than the startup list
+        console.warn(`[iface] default route moved to ${def}; still capturing on ${iface}`);
+        ws.notice(
+          'route_changed',
+          `The default route moved to ${def}, but capture is still on ${iface}. Switch the interface in the toolbar (reload the page if ${def} is not listed).`,
+        );
+      }
+      lastDefault = def;
+    }
   }, 10_000);
+
+  const STATS_MS = 2000;
+  let packetsAtLastStats = 0;
+  const statsTimer = setInterval(() => {
+    ws.stats({
+      packetsPerSec: Math.round((packets - packetsAtLastStats) / (STATS_MS / 1000)),
+      lastPacketAgoMs: lastPacketAt === null ? null : Date.now() - lastPacketAt,
+      rejectedLines: parseCounters.rejected,
+      flows: tracker.size,
+      maxFlows: MAX_FLOWS,
+      tableFull,
+      restarts,
+    });
+    packetsAtLastStats = packets;
+  }, STATS_MS);
 
   let shuttingDown = false;
 
@@ -312,9 +352,14 @@ async function main(): Promise<void> {
           console.error('[capture]', msg);
           ws.error('capture_error', msg);
         },
-        restarting: () => ws.error('capture_error', 'Capture process exited — restarting…'),
-        dead: () =>
-          ws.error('capture_dead', 'Capture keeps dying — check permissions or the interface (see README).'),
+        restarting: () => {
+          restarts++;
+          ws.error('capture_error', 'Capture process exited — restarting…');
+        },
+        dead: () => {
+          restarts++;
+          ws.error('capture_dead', 'Capture keeps dying — check permissions or the interface (see README).');
+        },
         noBackend: () =>
           ws.error('no_backend', 'No capture backend available — install Wireshark (tshark).'),
       },
@@ -364,9 +409,11 @@ async function main(): Promise<void> {
           ws.notice('untrusted_binary', m.msg, true);
           break;
         case 'dead':
+          restarts++;
           ws.error('capture_dead', 'Capture keeps dying — check permissions or the interface (see README).');
           break;
         case 'restarting':
+          restarts++; // a decoder exit ends up here too: the broker's capturer dies with the stream
           ws.error('capture_error', 'Capture process exited — restarting…');
           break;
         case 'no_backend':
@@ -512,6 +559,7 @@ async function main(): Promise<void> {
   const shutdown = () => {
     shuttingDown = true;
     clearInterval(clusterTimer);
+    clearInterval(statsTimer);
     capture.stop();
     tracker.stop();
     ws.stop();

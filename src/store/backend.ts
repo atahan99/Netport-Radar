@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { BackendInfo } from '@/types';
+import type { BackendInfo, CaptureStats } from '@/types';
 
 // Error codes that block all capture — the frontend shows a full-screen
 // StartupOverlay for these. Other codes are non-blocking (banner / toast).
@@ -14,9 +14,12 @@ interface BackendStore {
   setBackend: (b: BackendInfo) => void;
   setOnline: (v: boolean) => void;
   setError: (e: { code: string; message: string } | null) => void;
-  // Standing warning the server repeats on every connect (untrusted_binary); the toolbar shows it.
-  notice: string | null;
-  setNotice: (message: string) => void;
+  // Standing warnings, one per code (untrusted_binary, protocol_mismatch); the toolbar shows them.
+  notices: { code: string; message: string }[];
+  setNotice: (code: string, message: string | null) => void; // null removes it
+  // Capture health from the server's periodic stats message; null in demo mode and while offline.
+  stats: CaptureStats | null;
+  setStats: (s: CaptureStats | null) => void;
   // Which tab the info card shows: the warning (true) or the credits.
   showNotice: boolean;
   setShowNotice: (v: boolean) => void;
@@ -29,8 +32,13 @@ export const useBackendStore = create<BackendStore>((set) => ({
   setBackend: (backend) => set({ backend }),
   setOnline: (online) => set({ online }),
   setError: (error) => set({ error }),
-  notice: null,
-  setNotice: (notice) => set({ notice }),
+  notices: [],
+  setNotice: (code, message) =>
+    set((s) => ({
+      notices: [...s.notices.filter((n) => n.code !== code), ...(message === null ? [] : [{ code, message }])],
+    })),
+  stats: null,
+  setStats: (stats) => set({ stats }),
   showNotice: false,
   setShowNotice: (showNotice) => set({ showNotice }),
 }));

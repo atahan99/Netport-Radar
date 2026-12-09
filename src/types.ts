@@ -4,6 +4,8 @@
 // the arc · hold: idle >5s near destination · descent: FIN/RST · landed: closed.
 // Shared by the server (bind) and the client (connect).
 export const WS_PORT = 8090;
+// Bump when a ServerMessage changes shape: a page built for another version warns.
+export const PROTOCOL_VERSION = 1;
 
 export const FLIGHT_PHASES = ['taxi', 'cruise', 'hold', 'descent', 'landed'] as const;
 export type FlightPhase = (typeof FLIGHT_PHASES)[number];
@@ -138,6 +140,19 @@ export interface BackendInfo {
   interfaces: string[];
 }
 
+// Capture health, counted by the server since it started. No kernel drop counts:
+// the capture pipeline does not expose them.
+export interface CaptureStats {
+  packetsPerSec: number;
+  lastPacketAgoMs: number | null; // null: no packet yet
+  rejectedLines: number; // decoder lines the parser could not use
+  flows: number; // flow table size, closed flows included until they expire
+  maxFlows: number;
+  tableFull: number; // new flows that found the table full (one flow evicted, or the new one dropped)
+  restarts: number; // capture process restarts and deaths
+  wsSkipped: number; // messages not sent to clients that were too far behind
+}
+
 export type FlightEvent =
   | { event: 'opened'; flight: Flight }
   | { event: 'updated'; id: string; patch: Partial<Flight> }
@@ -149,7 +164,8 @@ export type ServerMessage =
   // init is authoritative: the client replaces its flight list with `flights`
   // (every open flow), so reconnects and server restarts never leave stale or
   // duplicate flights behind.
-  | { type: 'init'; homeAirports: HomeAirport[]; backend: BackendInfo; flights: Flight[] }
+  | { type: 'init'; protocol: number; homeAirports: HomeAirport[]; backend: BackendInfo; flights: Flight[] }
+  | { type: 'stats'; stats: CaptureStats }
   | { type: 'batch'; events: FlightEvent[] }
   | { type: 'home_update'; homeAirports: HomeAirport[] }
   | { type: 'reset' }

@@ -29,8 +29,8 @@ export default function About() {
   const open = useFiltersStore((s) => s.aboutOpen);
   const setAbout = useFiltersStore((s) => s.setAbout);
   const panelRef = usePanelFocus<HTMLDivElement>(open);
-  const notice = useBackendStore((s) => s.notice);
-  const showNotice = useBackendStore((s) => s.showNotice) && !!notice;
+  const notices = useBackendStore((s) => s.notices);
+  const showNotice = useBackendStore((s) => s.showNotice) && notices.length > 0;
   const setShowNotice = useBackendStore((s) => s.setShowNotice);
   if (!open) return null;
   const close = () => setAbout(false);
@@ -60,7 +60,7 @@ export default function About() {
           </button>
         </div>
         {/* The Warnings tab exists only while the server has a standing warning. */}
-        {notice && (
+        {notices.length > 0 && (
           <div role="tablist" aria-label="Info" className="mb-2 flex gap-3 border-b border-zinc-800">
             {[false, true].map((w) => (
               <button
@@ -71,22 +71,28 @@ export default function About() {
                 className={cn(
                   '-mb-px inline-flex items-center gap-1 border-b-2 pb-1 font-mono text-[10px] uppercase tracking-wide outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   showNotice === w ? 'border-current' : 'border-transparent opacity-70 hover:opacity-100',
-                  w ? 'text-amber-400' : 'text-zinc-300',
+                  w ? 'text-amber-400 [[data-theme-mode=light]_&]:text-amber-700' : 'text-zinc-300',
                 )}
               >
                 {w && <TriangleAlert aria-hidden className="h-3 w-3" />}
-                {w ? 'Warnings (1)' : 'About'}
+                {w ? `Warnings (${notices.length})` : 'About'}
               </button>
             ))}
           </div>
         )}
         {showNotice ? (
           <div role="tabpanel" className="space-y-2 leading-relaxed">
-            <p className="break-words text-amber-200">{notice}</p>
-            <p className="text-zinc-500">
-              Capture keeps running. To remove the warning, run without sudo (see the README quick start) or use a
-              root-owned Wireshark install.
-            </p>
+            {notices.map((n) => (
+              <p key={n.code} className="break-words text-amber-200 [[data-theme-mode=light]_&]:text-amber-800">
+                {n.message}
+              </p>
+            ))}
+            {notices.some((n) => n.code === 'untrusted_binary') && (
+              <p className="text-zinc-500">
+                Capture keeps running. To remove the root-binary warning, run without sudo (see the README quick start)
+                or use a root-owned Wireshark install.
+              </p>
+            )}
           </div>
         ) : (
           <>

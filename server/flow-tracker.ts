@@ -283,6 +283,10 @@ export class FlowTracker {
     // byTuple entry is untouched — the flight's literal tuple didn't change.
   }
 
+  get size(): number {
+    return this.flows.size;
+  }
+
   // Every flight the client has been told about and that hasn't closed yet —
   // the state a (re)connecting client needs.
   snapshot(): Flight[] {

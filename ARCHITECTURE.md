@@ -58,6 +58,23 @@ one process and `lsof` runs inline.
 
 [ADR 0003](docs/adr/0003-server-facts-client-animation.md) records why.
 
+Server messages (`ServerMessage` in `src/types.ts`):
+
+| Message | Carries |
+| --- | --- |
+| `init` | `protocol` (`PROTOCOL_VERSION`), home airports, backend info and every open flight. A page built for another protocol version shows a standing warning |
+| `batch` | Flight events, every 100 ms |
+| `home_update` | The home airports, when they change |
+| `stats` | Capture health, every 2 s: packets per second, time since the last packet, lines the parser could not use, flow table size and limit, times the table was full, capture restarts, and messages skipped for slow clients. There are no kernel drop counts, because the capture pipeline does not expose them |
+| `reset` | Nothing. The client drops its flights (interface switch) |
+| `log` | The session log, in reply to `export` |
+| `traceroute_result` | Hops for one flight |
+| `error` | A code and a message: capture errors, standing warnings and one-off notices such as `route_changed` |
+
+Every 10 s the server also checks the default route. If the interface was
+chosen automatically and the route now uses another one, it sends one
+`route_changed` notice per change. It never switches interface by itself.
+
 ## Server (`server/`)
 
 | File | Role |
@@ -73,13 +90,13 @@ one process and `lsof` runs inline.
 | `privdrop.ts` | Drop target from `SUDO_UID`/`SUDO_GID`, `setgid`/`setgroups`/`setuid`, fail-closed checks (uid, supplementary groups) |
 | `home.ts` | Public-IP geolocation for the home airport |
 | `flow-tracker.ts` | Packets to flows (hostname and /64 merging keys), phase machine, metrics, classification, snapshot |
-| `net-utils.ts` | Address helpers for the flow tracker (loopback, LAN, /64) |
+| `net-utils.ts` | Address helpers for the flow tracker (loopback, LAN, /64), and the default-route notice decision |
 | `geo-check.ts` | Checks a GeoIP pin against the handshake round-trip time |
 | `airports.ts` | Airport and CDN city codes, read from server names |
 | `replay.ts` | `NETPORT_PCAP`: reads a capture file with tshark and feeds the tracker on the packet timestamps. `bench.ts` times the tracker with it |
 | `traceroute.ts` | On-demand `traceroute` to one flight's IP, one run at a time |
 | `process-names.ts` | `lsof -i -nP +c0 -FpcuPn` polling (`/usr/sbin/lsof` when present), `proto:port` to process and PID |
-| `ws.ts` | WsHub: batching, init and error replay, origin/token gate, 16-client cap, inbound validation |
+| `ws.ts` | WsHub: batching, init and error replay, stats broadcast, origin/token gate, 16-client cap, inbound validation |
 | `static.ts` | Static file server for `dist/`, confined to that directory |
 | `logger.ts` | In-memory NDJSON session log (capped at 200k lines) |
 

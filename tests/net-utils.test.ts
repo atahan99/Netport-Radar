@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  routeMovedAway,
   isPrivate,
   isMulticast,
   isLoopback,
@@ -101,5 +102,15 @@ describe('canonicalHost', () => {
     expect(canonicalHost('4.4.8.8.in-addr.arpa', '8.8.4.4')).toBeUndefined();
     expect(canonicalHost(undefined, '1.2.3.4')).toBeUndefined();
     expect(canonicalHost('dns.google.', '8.8.8.8')).toBe('dns.google');
+  });
+});
+
+describe('routeMovedAway', () => {
+  it('is true once per change away from the captured interface, and quiet on the way back', () => {
+    expect(routeMovedAway('en0', 'en0', 'en0')).toBe(false); // nothing changed
+    expect(routeMovedAway('en0', 'utun4', 'en0')).toBe(true); // VPN came up
+    expect(routeMovedAway('utun4', 'utun4', 'en0')).toBe(false); // same change, next tick
+    expect(routeMovedAway('utun4', 'en0', 'en0')).toBe(false); // moved back
+    expect(routeMovedAway('en0', 'utun4', 'utun4')).toBe(false); // the user already switched
   });
 });

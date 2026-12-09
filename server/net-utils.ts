@@ -85,3 +85,9 @@ export function canonicalHost(host: string | undefined, remoteIp: string): strin
   if (h.endsWith('.in-addr.arpa') || h.endsWith('.ip6.arpa')) return undefined
   return h
 }
+
+// A default-route notice is due when the route changed since the last look and
+// capture is not on the new interface (so a move back to it stays quiet).
+export function routeMovedAway(prevDefault: string, nowDefault: string, captured: string): boolean {
+  return nowDefault !== prevDefault && nowDefault !== captured;
+}

@@ -283,7 +283,11 @@ Design notes are in [docs/design/](docs/design/) and decision records in
   plus search.
 - Session stats with running totals and a country summary, collapsed to one
   line by default. "Where it goes" ranks the companies receiving your traffic
-  (needs `NETPORT_MMDB_ASN`).
+  (needs `NETPORT_MMDB_ASN`). Expanded, a Capture block shows packets per
+  second, the time since the last packet, the flow table size, and warnings
+  for a stalled capture, a full flow table or capture restarts.
+- A warning when the page and the server are different builds, and a notice
+  when the default route moves to another interface than the captured one.
 - A keyboard shortcut sheet (`?`), screen-reader support and
   `prefers-reduced-motion`.
 - Session log and diagnostics export, and replay of recorded sessions
@@ -356,7 +360,6 @@ The full list of accepted risks is in [SECURITY.md](SECURITY.md).
 
 Planned:
 
-- Capture health stats in the UI.
 - A hosted demo page.
 
 Not planned: blocking or altering traffic, Windows support.

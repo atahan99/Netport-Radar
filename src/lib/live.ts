@@ -4,7 +4,7 @@
 // the phase + elapsed time, mirroring the demo's rAF loop.
 
 import { useEffect } from 'react';
-import { WS_PORT, type ClientMessage } from '@/types';
+import { PROTOCOL_VERSION, WS_PORT, type ClientMessage } from '@/types';
 import { useFlightsStore } from '@/store/flights';
 import { useConnectionStore } from '@/store/connection';
 import { useBackendStore, FATAL_CODES } from '@/store/backend';
@@ -141,6 +141,16 @@ export function useLiveFlights(enabled: boolean): void {
           setHomeAirports(msg.homeAirports);
           backend.setBackend(msg.backend);
           backend.setError(null);
+          // A server older than the field sends none: that is a mismatch too.
+          const theirs: unknown = msg.protocol;
+          backend.setNotice(
+            'protocol_mismatch',
+            theirs === PROTOCOL_VERSION
+              ? null
+              : `This page and the server are different builds (page protocol ${PROTOCOL_VERSION}, server ${typeof theirs === 'number' ? theirs : 'unknown'}). Rebuild, restart the server and reload the page.`,
+          );
+        } else if (msg.type === 'stats') {
+          backend.setStats(msg.stats);
         } else if (msg.type === 'home_update') {
           setHomeAirports(msg.homeAirports);
         } else if (msg.type === 'batch') {
@@ -161,7 +171,7 @@ export function useLiveFlights(enabled: boolean): void {
           // the standing root-binary warning is a notice the user dismisses once;
           // transient capture hiccups surface as a self-dismissing toast.
           if (msg.code === 'untrusted_binary') {
-            backend.setNotice(msg.message);
+            backend.setNotice(msg.code, msg.message);
           } else if (
             FATAL_CODES.has(msg.code) ||
             msg.code === 'capture_permission' ||
@@ -182,6 +192,7 @@ export function useLiveFlights(enabled: boolean): void {
       sock.onclose = (ev) => {
         if (!current()) return;
         backend.setOnline(false);
+        backend.setStats(null); // stale numbers must not look live
         liveControl.send = () => {};
         useDiagnosticsStore.getState().recordWsClose(ev.code, ev.reason);
         if (!closed && ev.code !== 1000) {

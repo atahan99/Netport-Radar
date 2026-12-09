@@ -54,6 +54,30 @@ describe('SessionStats', () => {
     expect(useFlightsStore.getState().selectedFlightId).toBe('NEW');
     useFlightsStore.setState({ selectedFlightId: null });
   });
+
+  it('shows a Capture block from the server stats, and marks a stall, a full table and restarts in words', () => {
+    const stats = { packetsPerSec: 42, lastPacketAgoMs: 300, rejectedLines: 0, flows: 7, maxFlows: 4000, tableFull: 0, restarts: 0, wsSkipped: 0 };
+    useFlightsStore.setState({ flights: [makeFlight()] });
+    render(<SessionStats />);
+    const panel = screen.getByLabelText('Session statistics');
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    expect(panel.textContent).not.toContain('Capture'); // no stats (demo mode): no block
+    act(() => useBackendStore.getState().setStats(stats));
+    expect(panel.textContent).toContain('Capture');
+    expect(panel.textContent).toContain('packets/s42');
+    expect(panel.textContent).toContain('last packet0.3s ago');
+    expect(panel.textContent).toContain('flows7 / 4000');
+    expect(panel.textContent).not.toContain('Warning');
+    act(() => useBackendStore.getState().setStats({ ...stats, lastPacketAgoMs: 20_000, tableFull: 3, restarts: 1 }));
+    expect(panel.textContent).toContain('capture warning'); // summary line
+    expect(panel.textContent).toContain('Warning: stalled20s silent');
+    expect(panel.textContent).toContain('Warning: table full3');
+    expect(panel.textContent).toContain('Warning: restarts1');
+    // A quiet machine with no flows is idle, not stalled.
+    act(() => useBackendStore.getState().setStats({ ...stats, lastPacketAgoMs: 20_000, flows: 0 }));
+    expect(panel.textContent).not.toContain('Warning');
+    useBackendStore.setState({ stats: null });
+  });
 });
 
 describe('standing server notice', () => {
@@ -64,19 +88,23 @@ describe('standing server notice', () => {
         <About />
       </>,
     );
-    expect(screen.queryByLabelText('Security warning')).toBeNull();
-    act(() => useBackendStore.getState().setNotice('tshark is replaceable'));
+    expect(screen.queryByLabelText('Warnings')).toBeNull();
+    act(() => useBackendStore.getState().setNotice('untrusted_binary', 'tshark is replaceable'));
     expect(screen.queryByText('tshark is replaceable')).toBeNull();
-    fireEvent.click(screen.getByLabelText('Security warning'));
+    fireEvent.click(screen.getByLabelText('Warnings'));
     expect(screen.getByText('tshark is replaceable')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'About' }));
     expect(screen.queryByText('tshark is replaceable')).toBeNull();
     expect(screen.getByText('Natural Earth')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('Security warning')); // back to the warning
+    fireEvent.click(screen.getByLabelText('Warnings')); // back to the warning
     expect(screen.getByText('tshark is replaceable')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('Security warning')); // and closed
+    // A second warning joins the first and the tab counts both.
+    act(() => useBackendStore.getState().setNotice('protocol_mismatch', 'different builds'));
+    expect(screen.getByRole('tab', { name: 'Warnings (2)' })).toBeTruthy();
+    expect(screen.getByText('different builds')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Warnings')); // and closed
     expect(screen.queryByText('tshark is replaceable')).toBeNull();
-    useBackendStore.setState({ notice: null, showNotice: false });
+    useBackendStore.setState({ notices: [], showNotice: false });
   });
 });
 

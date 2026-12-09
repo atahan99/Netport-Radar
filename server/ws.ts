@@ -8,8 +8,10 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'http';
 import { timingSafeEqual } from 'crypto';
 import { WS_FLUSH_MS, WS_MAX_PAYLOAD, WS_SKIP_BUFFERED, WS_DROP_BUFFERED } from './config';
+import { PROTOCOL_VERSION } from '../src/types';
 import type {
   BackendInfo,
+  CaptureStats,
   ClientMessage,
   Flight,
   FlightEvent,
@@ -107,6 +109,7 @@ export class WsHub {
   // Export frame still draining. A Set, not per-socket: one export at a time in the
   // whole hub, so clients that never read can't each pin ~80 MB.
   private exporting = new Set<WebSocket>();
+  private skipped = 0; // messages withheld from slow clients, for the stats message
   onClient: ((msg: ClientMessage, reply: (m: ServerMessage) => void, client: WebSocket) => void) | null = null;
 
   constructor(
@@ -164,7 +167,11 @@ export class WsHub {
   }
 
   broadcastInit(): void {
-    this.broadcast({ type: 'init', ...this.getInit() });
+    this.broadcast({ type: 'init', protocol: PROTOCOL_VERSION, ...this.getInit() });
+  }
+
+  stats(stats: Omit<CaptureStats, 'wsSkipped'>): void {
+    this.broadcast({ type: 'stats', stats: { ...stats, wsSkipped: this.skipped } });
   }
 
   reset(): void {
@@ -205,7 +212,7 @@ export class WsHub {
   // init is authoritative on the client (full reset + reseed); the error
   // follows because applying init clears the client's sticky error.
   private sendInit(ws: WebSocket): void {
-    this.sendTo(ws, { type: 'init', ...this.getInit() });
+    this.sendTo(ws, { type: 'init', protocol: PROTOCOL_VERSION, ...this.getInit() });
     for (const n of this.standing) this.sendTo(ws, { type: 'error', ...n });
     if (this.lastError) this.sendTo(ws, { type: 'error', ...this.lastError });
   }
@@ -229,6 +236,7 @@ export class WsHub {
     }
     if (ws.bufferedAmount > WS_SKIP_BUFFERED) {
       this.needsResync.add(ws);
+      this.skipped++;
       return;
     }
     if (this.needsResync.delete(ws)) this.sendInit(ws);

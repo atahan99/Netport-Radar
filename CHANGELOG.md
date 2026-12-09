@@ -10,6 +10,16 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
   on the packet timestamps, so a file always gives the same flights. A small
   committed capture backs an end-to-end test, and `npm run bench` times the
   tracker (about 1.9 million packets a second on an Apple M4 Max).
+- Capture health: the server sends a `stats` message every 2 s, and the
+  expanded session stats show it as a Capture block (packets per second, time
+  since the last packet, flow table size). A stalled capture, a full flow
+  table and capture restarts are marked as warnings. Kernel drop counts are
+  not included, because the capture pipeline does not expose them.
+- `init` carries a protocol version. A page built for another version (or
+  talking to an older server) shows a standing warning to rebuild and reload.
+  The Warnings tab now lists every standing warning and counts them.
+- A notice when the default route moves to another interface while capture
+  stays on the auto-selected one. The server does not switch by itself.
 
 ### Changed
 - The board keeps one size on Departures, Arrivals and Log, whatever the row
@@ -18,6 +28,10 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
   in place of a banner over the map. It opens the info card on a Warnings tab.
 
 ### Fixed
+- The 3D globe's setup step could be skipped when the library reported ready
+  before React attached its handle. The globe then turned at the library's
+  default speed, about ten times too fast, and did not pause while dragged.
+- The Warnings tab was unreadable in the Arctic theme (pale amber on white).
 - Under sudo with Wireshark 4.0 (Debian 12), nothing was captured: the root
   broker passed `dumpcap` an option that version does not have. It now uses
   `-P`, which old and new versions accept.

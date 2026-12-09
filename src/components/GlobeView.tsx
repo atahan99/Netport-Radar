@@ -424,10 +424,13 @@ export default function GlobeView() {
     [findFlightAt],
   );
 
-  // Lights, initial camera, auto-rotate. Refs only, so the callback is stable.
-  const onGlobeReady = useCallback(() => {
+  // Lights, initial camera, auto-rotate. The library can call onGlobeReady during its own
+  // mount, before React has attached the ref, so the setup runs in an effect after it.
+  const [ready, setReady] = useState(false);
+  const onGlobeReady = useCallback(() => setReady(true), []);
+  useEffect(() => {
     const g = globe.current;
-    if (!g) return;
+    if (!ready || !g) return;
     const scene = g.scene();
     scene.add(new THREE.AmbientLight(0xffffff, 0.7));
     const dir = new THREE.DirectionalLight(0xffffff, 0.85);
@@ -459,7 +462,7 @@ export default function GlobeView() {
       }, 2500);
     });
     rendererRef.current = g.renderer() as unknown as { forceContextLoss(): void };
-  }, []);
+  }, [ready]);
 
   // react-globe.gl disposes the renderer on unmount but doesn't release the
   // WebGL context; without this, 2D↔3D toggling piles up contexts until the

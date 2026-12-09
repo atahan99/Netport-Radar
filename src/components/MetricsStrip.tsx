@@ -132,7 +132,7 @@ export default function MetricsStrip() {
   const dpi = dpiLabel(backend, demo, '…');
   const iface = demo ? 'demo' : backend?.iface ?? '…';
   const online = useBackendStore((s) => s.online);
-  const notice = useBackendStore((s) => s.notice);
+  const notice = useBackendStore((s) => s.notices.length > 0);
   const showNotice = useBackendStore((s) => s.showNotice);
   const setShowNotice = useBackendStore((s) => s.setShowNotice);
   const warningOpen = aboutOpen && showNotice;
@@ -253,9 +253,9 @@ export default function MetricsStrip() {
               setShowNotice(true);
               if (!aboutOpen) toggleAbout(); // toggle also closes the legend
             }}
-            aria-label="Security warning"
+            aria-label="Warnings"
             aria-expanded={warningOpen}
-            title="Security warning"
+            title="Warnings"
             className={cn(
               'flex h-7 w-7 items-center justify-center rounded-md border border-amber-500/70 text-amber-400 shadow-[0_0_8px_1px_rgba(245,158,11,0.55)] outline-none hover:bg-amber-950 focus-visible:ring-2 focus-visible:ring-amber-300 max-lg:h-9 max-lg:w-9 [&_svg]:h-3.5 [&_svg]:w-3.5 max-lg:[&_svg]:h-4 max-lg:[&_svg]:w-4',
             )}

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ShieldAlert, X } from 'lucide-react'
+import { ChevronDown, ShieldAlert, TriangleAlert, X } from 'lucide-react'
 import { useFlightsStore } from '@/store/flights'
 import { useFiltersStore } from '@/store/filters'
+import { useBackendStore } from '@/store/backend'
 import { aggregateSessionStats } from '@/lib/session-stats'
 import { FLAG_KEYS, FLAG_LABELS, flightFlags, type FlagKey } from '@/lib/flags'
 import { locateFlight } from '@/lib/locate'
@@ -35,6 +36,21 @@ const Section = ({ title, items }: { title: string; items: { label: string; coun
   )
 }
 
+// No packets for this long while flows are tracked reads as a stalled capture.
+const STALL_MS = 15_000
+
+// One capture-health line; a warning gets an icon and the word, not only the amber.
+const Health = ({ label, value, warn }: { label: string; value: string | number; warn?: boolean }) => (
+  <div className={cn('flex items-baseline justify-between gap-2 text-[10px]', warn ? 'text-amber-400' : 'text-zinc-300')}>
+    <span className="flex items-center gap-1 truncate">
+      {warn && <TriangleAlert aria-hidden className="h-3 w-3 shrink-0" />}
+      {warn && <span className="sr-only">Warning: </span>}
+      {label}
+    </span>
+    <span className={cn('shrink-0 tabular-nums', warn ? 'font-semibold' : 'text-zinc-400')}>{value}</span>
+  </div>
+)
+
 // Select the newest flagged flight still on the map and fly to it.
 function showFlagged(key: FlagKey) {
   const { flights, homeAirports, selectFlight } = useFlightsStore.getState()
@@ -54,6 +70,7 @@ export default function SessionStats() {
     const id = setInterval(() => setSnap(useFlightsStore.getState()), 1000)
     return () => clearInterval(id)
   }, [])
+  const capture = useBackendStore((s) => s.stats) // null in demo mode: no Capture block
   const country = useFiltersStore((s) => s.isolatedCountry)
   const setCountry = useFiltersStore((s) => s.setIsolatedCountry)
   const [expanded, setExpanded] = useState(false)
@@ -76,6 +93,9 @@ export default function SessionStats() {
   const open = expanded || !!country
   const flagged = FLAG_KEYS.filter((k) => flagCounts[k] > 0)
   const flagTotal = flagged.reduce((s, k) => s + flagCounts[k], 0)
+  const ago = capture?.lastPacketAgoMs ?? null
+  const stalled = !!capture && capture.flows > 0 && ago !== null && ago > STALL_MS
+  const captureWarn = stalled || (!!capture && (capture.tableFull > 0 || capture.restarts > 0))
 
   return (
     <div
@@ -117,6 +137,12 @@ export default function SessionStats() {
               <span className="sr-only"> flagged</span>
             </span>
           )}
+          {captureWarn && (
+            <span className="flex shrink-0 items-center text-amber-400" title="Capture warning: see details">
+              <TriangleAlert aria-hidden className="h-3 w-3" />
+              <span className="sr-only"> capture warning</span>
+            </span>
+          )}
           <ChevronDown aria-hidden className={cn('ml-auto h-3 w-3 shrink-0 text-zinc-500', open && 'rotate-180')} />
         </button>
       )}
@@ -141,6 +167,24 @@ export default function SessionStats() {
               </button>
             ))}
           </div>
+          {capture && !country && (
+            <div>
+              <div className={TITLE}>Capture</div>
+              <div className="space-y-0.5">
+                <Health label="packets/s" value={capture.packetsPerSec} />
+                {stalled ? (
+                  <Health warn label="stalled" value={`${Math.round((ago ?? 0) / 1000)}s silent`} />
+                ) : (
+                  <Health label="last packet" value={ago === null ? 'none yet' : `${(ago / 1000).toFixed(1)}s ago`} />
+                )}
+                <Health label="flows" value={`${capture.flows} / ${capture.maxFlows}`} />
+                {capture.tableFull > 0 && <Health warn label="table full" value={capture.tableFull} />}
+                {capture.restarts > 0 && <Health warn label="restarts" value={capture.restarts} />}
+                {capture.rejectedLines > 0 && <Health label="unparsed lines" value={capture.rejectedLines} />}
+                {capture.wsSkipped > 0 && <Health label="skipped sends" value={capture.wsSkipped} />}
+              </div>
+            </div>
+          )}
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div>

@@ -10,6 +10,7 @@ import { useBackendStore } from '../src/store/backend';
 import { useToastStore } from '../src/store/toasts';
 import { makeFlight } from './helpers';
 import { flightEndpoints } from '../src/lib/arc';
+import { PROTOCOL_VERSION } from '../src/types';
 
 describe('LiveState', () => {
   it('init seeds from the snapshot and replaces stale flights', () => {
@@ -142,6 +143,15 @@ describe('LiveState', () => {
     }
     expect(parseServerMessage('{"type":"reset"}')).toEqual({ type: 'reset' });
   });
+
+  it('parseServerMessage accepts a full stats message and rejects a partial one', () => {
+    const stats = { packetsPerSec: 5, lastPacketAgoMs: null, rejectedLines: 0, flows: 3, maxFlows: 4000, tableFull: 0, restarts: 0, wsSkipped: 0 };
+    expect(parseServerMessage(JSON.stringify({ type: 'stats', stats }))).toEqual({ type: 'stats', stats });
+    for (const bad of [{ flows: '3' }, { restarts: undefined }, { lastPacketAgoMs: 'now' }]) {
+      expect(parseServerMessage(JSON.stringify({ type: 'stats', stats: { ...stats, ...bad } })), JSON.stringify(bad)).toBeNull();
+    }
+    expect(parseServerMessage('{"type":"stats"}')).toBeNull();
+  });
 });
 
 // Minimal WebSocket stand-in: records instances, lets the test drive events.
@@ -182,6 +192,7 @@ describe('useLiveFlights reconnect', () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     useFlightsStore.setState({ flights: [], selectedFlightId: null });
+    useBackendStore.setState({ notices: [], stats: null }); // these tests send inits with no protocol
   });
 
   it('"Try now" leaves exactly one socket: the old one cannot schedule another', () => {
@@ -294,16 +305,44 @@ describe('useLiveFlights reconnect', () => {
     const ws = FakeWS.instances[0];
     ws.open();
     ws.message({ type: 'error', code: 'untrusted_binary', message: 'root runs a replaceable tshark' });
-    expect(useBackendStore.getState().notice).toBe('root runs a replaceable tshark');
+    const notice = [{ code: 'untrusted_binary', message: 'root runs a replaceable tshark' }];
+    expect(useBackendStore.getState().notices).toEqual(notice);
     expect(useBackendStore.getState().error).toBeNull();
     expect(useToastStore.getState().toasts).toEqual([]);
     // An init (every connect) clears errors but leaves the notice alone.
-    ws.message({ type: 'init', homeAirports: [], backend: { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: [] }, flights: [] });
-    expect(useBackendStore.getState().notice).toBe('root runs a replaceable tshark');
+    ws.message({ type: 'init', protocol: PROTOCOL_VERSION, homeAirports: [], backend: { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: [] }, flights: [] });
+    expect(useBackendStore.getState().notices).toEqual(notice);
     ws.message({ type: 'error', code: 'capture_error', message: 'hiccup' });
     expect(useToastStore.getState().toasts.map((t) => t.message)).toEqual(['hiccup']);
-    useBackendStore.setState({ notice: null });
+    useBackendStore.setState({ notices: [] });
     useToastStore.setState({ toasts: [] });
+  });
+
+  it('an init from another protocol version (or none) sets a standing warning; a matching one clears it', () => {
+    renderHook(() => useLiveFlights(true));
+    const ws = FakeWS.instances[0];
+    ws.open();
+    const base = { type: 'init', homeAirports: [], backend: { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: [] }, flights: [] };
+    const codes = () => useBackendStore.getState().notices.map((n) => n.code);
+    ws.message(base); // a server older than the field
+    expect(codes()).toEqual(['protocol_mismatch']);
+    ws.message({ ...base, protocol: PROTOCOL_VERSION + 1 });
+    expect(codes()).toEqual(['protocol_mismatch']);
+    expect(useBackendStore.getState().notices[0].message).toContain(`server ${PROTOCOL_VERSION + 1}`);
+    ws.message({ ...base, protocol: PROTOCOL_VERSION });
+    expect(codes()).toEqual([]);
+  });
+
+  it('stats reach the backend store and are dropped when the socket closes', () => {
+    renderHook(() => useLiveFlights(true));
+    const ws = FakeWS.instances[0];
+    ws.open();
+    const stats = { packetsPerSec: 5, lastPacketAgoMs: 100, rejectedLines: 0, flows: 3, maxFlows: 4000, tableFull: 0, restarts: 0, wsSkipped: 0 };
+    ws.message({ type: 'stats', stats });
+    expect(useBackendStore.getState().stats).toEqual(stats);
+    ws.close();
+    vi.advanceTimersByTime(1);
+    expect(useBackendStore.getState().stats).toBeNull();
   });
 
   it('init retires flights missing from the snapshot and clears traceroutes', () => {

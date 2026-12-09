@@ -22,6 +22,7 @@ import type {
   HomeAirport,
   ServerMessage,
 } from '../../src/types'
+import { PROTOCOL_VERSION } from '../../src/types'
 import { geoLookup } from '../capture'
 import { liveryColor } from '../../src/lib/livery'
 import { flagEmoji } from '../net-utils'
@@ -293,6 +294,7 @@ function runReplay(scheduled: Scheduled[], speed: number, loop: boolean, port: n
     clients.add(ws)
     const init: ServerMessage = {
       type: 'init',
+      protocol: PROTOCOL_VERSION,
       homeAirports: [DEFAULT_HOME],
       backend: BACKEND,
       flights: [],

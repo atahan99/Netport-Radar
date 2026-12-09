@@ -7,7 +7,7 @@
 import { spawnSync } from 'child_process';
 import { closeSync, openSync } from 'fs';
 import { TICK_MS } from './config';
-import { parseTsharkLine, processInfoSupported, tsharkOutputArgs, tsharkPath, type RawPacket } from './capture';
+import { parseCounters, parseTsharkLine, processInfoSupported, tsharkOutputArgs, tsharkPath, type RawPacket } from './capture';
 
 export interface TimedPacket {
   t: number; // frame.time_epoch, ms
@@ -50,6 +50,7 @@ export function readPcap(file: string): TimedPacket[] {
     const p = parseTsharkLine(line, localIps);
     const t = Number(line.slice(line.lastIndexOf('\t') + 1)) * 1000;
     if (p && Number.isFinite(t)) packets.push({ t, p });
+    else parseCounters.rejected++;
   }
   return packets;
 }

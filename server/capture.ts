@@ -158,6 +158,9 @@ export function tsharkOutputArgs(processInfo: boolean): string[] {
   return ['-l', '-n', '-M', '500000', '-T', 'fields', '-E', 'separator=\t', '-E', 'occurrence=a', ...fields.flatMap((f) => ['-e', f])];
 }
 
+// Non-empty decoder lines the parsers returned nothing for (capture health stats).
+export const parseCounters = { rejected: 0 };
+
 // Turn a text stream (decoder stdout) into RawPackets, one per line.
 function readLines(
   stream: Readable,
@@ -175,6 +178,7 @@ function readLines(
       buffer = buffer.slice(nl + 1);
       const pkt = parse(line, localIps);
       if (pkt) onPacket(pkt);
+      else if (line) parseCounters.rejected++;
     }
   });
   stream.resume(); // the broker's socket arrives paused; a 'data' listener alone won't start it

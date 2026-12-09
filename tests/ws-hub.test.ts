@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { WsHub, parseClientMessage, verifyClient } from '../server/ws';
-import type { BackendInfo, HomeAirport, ServerMessage } from '../src/types';
+import { PROTOCOL_VERSION, type BackendInfo, type HomeAirport, type ServerMessage } from '../src/types';
 
 const HOME: HomeAirport[] = [{ id: 'primary', label: 'Home', lat: 0, lng: 0, ip: '', isVpn: false }];
 const BACKEND: BackendInfo = { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: ['en0'] };
@@ -47,7 +47,17 @@ describe('WsHub protocol', () => {
     const { port } = makeHub(null);
     const { ws, msgs } = await connect(port);
     expect(msgs[0].type).toBe('init');
-    expect(msgs[0]).toMatchObject({ homeAirports: HOME, backend: BACKEND });
+    expect(msgs[0]).toMatchObject({ protocol: PROTOCOL_VERSION, homeAirports: HOME, backend: BACKEND });
+    ws.close();
+  });
+
+  it('broadcasts capture stats with its own skipped-send count', async () => {
+    const { hub, port } = makeHub(null);
+    const { ws } = await connect(port);
+    const next = new Promise<ServerMessage>((resolve) => ws.once('message', (d) => resolve(JSON.parse(d.toString()) as ServerMessage)));
+    const stats = { packetsPerSec: 5, lastPacketAgoMs: 120, rejectedLines: 1, flows: 3, maxFlows: 4000, tableFull: 0, restarts: 2 };
+    hub.stats(stats);
+    expect(await next).toEqual({ type: 'stats', stats: { ...stats, wsSkipped: 0 } });
     ws.close();
   });
 

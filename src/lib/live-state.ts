@@ -99,6 +99,12 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
       return Array.isArray(v.events) ? (v as unknown as ServerMessage) : null;
     case 'reset':
       return { type: 'reset' };
+    case 'stats': {
+      const s = v.stats;
+      if (!isObj(s) || !(s.lastPacketAgoMs === null || isNum(s.lastPacketAgoMs))) return null;
+      const counts = ['packetsPerSec', 'rejectedLines', 'flows', 'maxFlows', 'tableFull', 'restarts', 'wsSkipped'];
+      return counts.every((k) => isNum(s[k])) ? (v as unknown as ServerMessage) : null;
+    }
     case 'log':
       return isStr(v.ndjson) ? (v as unknown as ServerMessage) : null;
     case 'error':
