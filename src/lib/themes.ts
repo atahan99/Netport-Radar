@@ -34,7 +34,6 @@ export interface Theme {
   accent: string; // HUD accent (--theme-accent)
   atmosphere: string; // globe atmosphere glow
   atmosphereAlt?: number; // atmosphere thickness (default 0.16)
-  globeTint: string; // multiplies the earth texture (white = untinted)
   globeImageUrl: string; // earth texture
   // Two-color recolor of the 3D globe surface: the earth texture's luminance
   // is remapped to these land/water colors in the fragment shader
@@ -80,7 +79,6 @@ export const THEMES: Theme[] = [
     label: 'Midnight',
     accent: '#4285F4',
     atmosphere: '#3a82ff',
-    globeTint: '#ffffff',
     globeImageUrl: EARTH_DARK,
     // Exact Carto dark-matter palette (2D basemap): near-black land, gray-blue
     // water, the style's country-boundary gray. The globe IS the 2D map.
@@ -95,7 +93,6 @@ export const THEMES: Theme[] = [
     label: 'Matrix',
     accent: '#28ff8e',
     atmosphere: '#00ff66',
-    globeTint: '#4dff9e',
     globeImageUrl: EARTH_DARK,
     // Same palette as the 2D recolor below: continents = background, oceans =
     // water, borders = line (via the globeBorderColor fallback).
@@ -114,7 +111,6 @@ export const THEMES: Theme[] = [
     accent: '#ff3cac',
     atmosphere: '#ff2bd6',
     atmosphereAlt: 0.2,
-    globeTint: '#ff86e2',
     globeImageUrl: EARTH_DARK,
     globeLand: '#1c0a3a',
     globeWater: '#0a0018',
@@ -127,7 +123,6 @@ export const THEMES: Theme[] = [
     label: 'Amber CRT',
     accent: '#ffb000',
     atmosphere: '#ffb000',
-    globeTint: '#ffcf73',
     globeImageUrl: EARTH_DARK,
     globeLand: '#2a1800',
     globeWater: '#0c0600',
@@ -140,7 +135,6 @@ export const THEMES: Theme[] = [
     label: 'Blueprint',
     accent: '#4d9fff',
     atmosphere: '#1e6fff',
-    globeTint: '#74a8ff',
     globeImageUrl: EARTH_DARK,
     globeLand: '#0c2147',
     globeWater: '#00163a',
@@ -155,7 +149,6 @@ export const THEMES: Theme[] = [
     accent: '#0ea5e9',
     atmosphere: '#aee3ff',
     atmosphereAlt: 0.12,
-    globeTint: '#dff0ff',
     globeImageUrl: EARTH_DARK,
     // Exact Carto Positron palette (2D basemap): near-white land, pale
     // blue-gray water, neutral gray borders.
@@ -170,7 +163,6 @@ export const THEMES: Theme[] = [
     label: 'Satellite',
     accent: '#7dd3fc',
     atmosphere: '#6fb7ff',
-    globeTint: '#ffffff',
     globeImageUrl: EARTH_BLUE, // real NASA blue-marble earth
     bg: '#01030a',
     mapStyle: SATELLITE_STYLE, // real Esri imagery
@@ -180,7 +172,6 @@ export const THEMES: Theme[] = [
     label: 'Night',
     accent: '#ffb347',
     atmosphere: '#6fa8ff',
-    globeTint: '#ffffff',
     globeImageUrl: EARTH_NIGHT, // city lights; photo path (no land/water remap)
     bg: '#000000',
     mapStyle: DARK, // no night-lights vector basemap: 2D matches Midnight

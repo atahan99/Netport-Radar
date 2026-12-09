@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { THEMES, THEME_BY_ID, type ThemeName } from '../src/lib/themes';
 
 describe('themes', () => {
-  it('exposes 7 themes, indexable by id', () => {
+  it('exposes 8 themes, indexable by id', () => {
     expect(THEMES).toHaveLength(8);
     for (const t of THEMES) expect(THEME_BY_ID[t.id]).toBe(t);
   });
@@ -12,7 +12,6 @@ describe('themes', () => {
       expect(t.label.length).toBeGreaterThan(0);
       expect(t.accent).toMatch(/^#[0-9a-f]{3,8}$/i);
       expect(t.atmosphere).toMatch(/^#/);
-      expect(t.globeTint).toMatch(/^#/);
       expect(t.bg).toMatch(/^#/);
       expect(t.mapStyle).toBeTruthy();
     }

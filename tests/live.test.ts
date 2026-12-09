@@ -19,6 +19,29 @@ describe('LiveState', () => {
     expect(s.byId.has('OLD-1')).toBe(false);
   });
 
+  it('snapshot flights past cruise start at the hold point, not at home', () => {
+    const s = new LiveState();
+    s.seed(
+      [makeFlight({ id: 'H', phase: 'hold' }), makeFlight({ id: 'D', phase: 'descent' }), makeFlight({ id: 'C', phase: 'cruise' })],
+      0,
+    );
+    expect(s.flights.map((f) => [f.arcProgress, f.cruiseBase])).toEqual([[0.8, 0.8], [0.8, 0.8], [0, 0]]);
+  });
+
+  it('rejects out-of-range coordinates and missing counters', () => {
+    for (const bad of [{ dstLat: 91 }, { dstLng: -181 }, { packetsTotal: undefined }, { startedAt: '0' }]) {
+      expect(isFlight(makeFlight(bad as never)), JSON.stringify(bad)).toBe(false);
+    }
+    const s = new LiveState();
+    s.apply({ event: 'opened', flight: makeFlight({ id: 'A', dstLat: 1, dstLng: 2 }) }, 0);
+    s.apply({ event: 'updated', id: 'A', patch: { dstLat: 900, dstLng: 8, geoLng: 181 } }, 1);
+    expect(s.byId.get('A')).toMatchObject({ dstLat: 1, dstLng: 8 });
+    expect(s.byId.get('A')!.geoLng).toBeUndefined();
+    const init = { type: 'init', homeAirports: [{ id: 'p', label: 'x', lat: 95, lng: 0, isVpn: false }], flights: [] };
+    expect(parseServerMessage(JSON.stringify({ ...init, backend: { interfaces: 'en0' } }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...init, backend: { interfaces: [] } }))).toMatchObject({ homeAirports: [] });
+  });
+
   it('pruneLanded drops expired landed flights and keeps only the newest past the cap', () => {
     const s = new LiveState();
     s.apply({ event: 'opened', flight: makeFlight({ id: 'LIVE' }) }, 0);
@@ -209,6 +232,36 @@ describe('useLiveFlights reconnect', () => {
     vi.advanceTimersByTime(63_000); // past LANDED_TTL_MS → pruned
     expect(useFlightsStore.getState().flights.map((f) => f.id)).toEqual(['B']);
     expect(useFlightsStore.getState().selectedFlightId).toBeNull();
+  });
+
+  it('a hidden tab (no animation frames) still prunes and retires landed flights', () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    useFlightsStore.setState({ retired: [] });
+    renderHook(() => useLiveFlights(true));
+    const ws = FakeWS.instances[0];
+    ws.open();
+    const base = { homeAirports: [], backend: { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: [] } };
+    ws.message({ type: 'init', ...base, flights: [makeFlight({ id: 'A' }), makeFlight({ id: 'B' })] });
+    ws.message({ type: 'batch', events: [{ event: 'closed', id: 'A', bytesTotal: 1, durationMs: 1 }] });
+    vi.advanceTimersByTime(63_000);
+    expect(useFlightsStore.getState().retired.map((f) => f.id)).toEqual(['A']);
+    expect(useFlightsStore.getState().flights.map((f) => f.id)).toEqual(['B']);
+  });
+
+  it('pushes the store only when the server sent something', () => {
+    renderHook(() => useLiveFlights(true));
+    const ws = FakeWS.instances[0];
+    ws.open();
+    const base = { homeAirports: [], backend: { capture: 'tshark', dpiMode: 'full', iface: 'en0', interfaces: [] } };
+    ws.message({ type: 'init', ...base, flights: [makeFlight({ id: 'A' })] });
+    vi.advanceTimersByTime(200);
+    const pushed = useFlightsStore.getState().flights;
+    vi.advanceTimersByTime(1500); // idle: nothing arrives
+    expect(useFlightsStore.getState().flights).toBe(pushed);
+    ws.message({ type: 'batch', events: [{ event: 'updated', id: 'A', patch: { bytesTotal: 7 } }] });
+    vi.advanceTimersByTime(200);
+    expect(useFlightsStore.getState().flights).not.toBe(pushed);
+    expect(useFlightsStore.getState().flights[0].bytesTotal).toBe(7);
   });
 
   it('a reset retires all flights so session stats keep them', () => {

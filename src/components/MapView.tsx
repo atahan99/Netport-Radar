@@ -388,6 +388,7 @@ export default function MapView() {
     // never touches the arc/dest layers (they keep their data-driven colors).
     map.on('style.load', () => {
       loaded = true;
+      lastOverlaySig = ''; // setStyle dropped the overlay sources: force a rebuild
       themeCtl.current.snaps = snapshotPaint(map);
       addOverlay();
       const t = THEME_BY_ID[useFiltersStore.getState().theme] ?? THEME_BY_ID.midnight;

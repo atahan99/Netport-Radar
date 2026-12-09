@@ -83,7 +83,7 @@ export default function GlobeView() {
   const selectedId = useFlightsStore((s) => s.selectedFlightId);
   const filters = useFiltersStore(useShallow(selectFilterData));
   const themeId = useFiltersStore((s) => s.theme);
-  const theme = THEME_BY_ID[themeId];
+  const theme = THEME_BY_ID[themeId] ?? THEME_BY_ID.midnight;
   const aggregate = useFiltersStore((s) => s.aggregate);
   const arcColor = useCallback(() => theme.accent, [theme]);
   const idleTimer = useRef<number | undefined>(undefined);

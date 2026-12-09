@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { X } from 'lucide-react'
 import { useFlightsStore } from '@/store/flights'
 import { useFiltersStore } from '@/store/filters'
@@ -33,8 +33,12 @@ const Section = ({ title, items }: { title: string; items: { label: string; coun
 // Session totals (live + already-landed flights). Clicking a destination dot
 // isolates a country; the panel then becomes that country's summary.
 export default function SessionStats() {
-  const flights = useFlightsStore((s) => s.flights)
-  const retired = useFlightsStore((s) => s.retired)
+  // Sampled at 1 Hz: totals don't need the store's 10 Hz pushes, and each recompute walks up to 5000 retired flights.
+  const [{ flights, retired }, setSnap] = useState(() => useFlightsStore.getState())
+  useEffect(() => {
+    const id = setInterval(() => setSnap(useFlightsStore.getState()), 1000)
+    return () => clearInterval(id)
+  }, [])
   const country = useFiltersStore((s) => s.isolatedCountry)
   const setCountry = useFiltersStore((s) => s.setIsolatedCountry)
   const all = useMemo(() => {

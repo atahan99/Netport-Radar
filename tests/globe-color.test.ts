@@ -1,15 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   rgba,
-  solidGlobeTexture,
-  resolveGlobeImage,
   globeBorderColor,
   useVectorPolygons,
   polygonCapColor,
   polygonSideColor,
   polygonStrokeColor,
   homeRingColor,
-  pathGradientColors,
 } from '../src/lib/globe-color';
 import { THEME_BY_ID } from '../src/lib/themes';
 
@@ -17,25 +14,6 @@ describe('rgba', () => {
   it('converts hex + alpha to rgba()', () => {
     expect(rgba('#ff0000', 0.5)).toBe('rgba(255,0,0,0.500)');
     expect(rgba('#4285F4', 1)).toBe('rgba(66,133,244,1.000)');
-  });
-});
-
-describe('solidGlobeTexture', () => {
-  it('returns an encoded SVG data URL', () => {
-    const url = solidGlobeTexture('#0c0d12');
-    expect(url).toMatch(/^data:image\/svg\+xml,/);
-    expect(decodeURIComponent(url.slice('data:image/svg+xml,'.length))).toContain('#0c0d12');
-  });
-});
-
-describe('resolveGlobeImage', () => {
-  it('uses flat ocean texture when globeWater is set', () => {
-    const url = resolveGlobeImage(THEME_BY_ID.matrix);
-    expect(url).toMatch(/^data:image\/svg\+xml,/);
-  });
-
-  it('uses photo texture when globeWater is absent', () => {
-    expect(resolveGlobeImage(THEME_BY_ID.satellite)).toBe(THEME_BY_ID.satellite.globeImageUrl);
   });
 });
 
@@ -66,15 +44,6 @@ describe('homeRingColor', () => {
   it('VPN is purple, primary is white', () => {
     expect(homeRingColor(true)).toBe('#a78bfa');
     expect(homeRingColor(false)).toBe('#ffffff');
-  });
-});
-
-describe('pathGradientColors', () => {
-  it('ramps alpha from 0 to 0.9 across steps+1 points', () => {
-    const colors = pathGradientColors('#ff0000', 4);
-    expect(colors).toHaveLength(5);
-    expect(colors[0]).toBe('rgba(255,0,0,0.000)');
-    expect(colors[4]).toBe('rgba(255,0,0,0.900)');
   });
 });
 

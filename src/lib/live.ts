@@ -51,9 +51,9 @@ export function useLiveFlights(enabled: boolean): void {
     let ws: WebSocket | null = null;
     let raf = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let lastPrune = 0;
     let lastPush = 0;
     let pushPending = false; // force an immediate store push (membership/phase change)
+    let dirty = false; // server data changed since the last push; an idle session pushes nothing
     let closed = false;
 
     // keep: snapshot id → startedAt (ids repeat after a server restart, start times don't)
@@ -83,20 +83,14 @@ export function useLiveFlights(enabled: boolean): void {
       // Reschedule first-class: one bad frame must not stop the animation for good.
       try {
         // Per-frame: animate arcProgress into the animation channel (the views
-        // read this every frame for smooth motion). The store is pushed at 10Hz.
+        // read this every frame for smooth motion). The store is pushed at most at 10Hz.
         for (const lf of flights) {
           animate(lf, now);
           arcProgressLive.set(lf.id, lf.arcProgress);
         }
-        if (now - lastPrune > 2000) {
-          lastPrune = now;
-          const gone = state.pruneLanded(now, LANDED_TTL_MS, MAX_LANDED);
-          for (const f of gone) arcProgressLive.delete(f.id);
-          if (gone.length) pushPending = true; // membership change
-          useFlightsStore.getState().retire(gone);
-        }
-        if (pushPending || now - lastPush >= STORE_PUSH_MS) {
+        if (pushPending || (dirty && now - lastPush >= STORE_PUSH_MS)) {
           pushPending = false;
+          dirty = false;
           lastPush = now;
           setFlights(flights.slice());
         }
@@ -105,6 +99,15 @@ export function useLiveFlights(enabled: boolean): void {
       }
     };
     raf = requestAnimationFrame(loop);
+
+    // On a timer, not in the rAF loop: rAF stops in a hidden tab while the socket keeps appending.
+    const pruneTimer = setInterval(() => {
+      const gone = state.pruneLanded(performance.now(), LANDED_TTL_MS, MAX_LANDED);
+      if (gone.length === 0) return;
+      for (const f of gone) arcProgressLive.delete(f.id);
+      useFlightsStore.getState().retire(gone);
+      setFlights(flights.slice()); // pushed here so a hidden tab's store shrinks too
+    }, 2000);
 
     const connect = () => {
       conn.bumpAttempt(); // count each real attempt (drives the overlay's counter)
@@ -142,6 +145,7 @@ export function useLiveFlights(enabled: boolean): void {
           setHomeAirports(msg.homeAirports);
         } else if (msg.type === 'batch') {
           for (const e of msg.events) if (state.apply(e, now)) pushPending = true;
+          if (msg.events.length) dirty = true;
           // A new flight means capture works again (the supervisor retries a dead capture).
           if (useBackendStore.getState().error?.code === 'capture_dead' && msg.events.some((e) => e?.event === 'opened')) {
             backend.setError(null);
@@ -206,6 +210,7 @@ export function useLiveFlights(enabled: boolean): void {
       liveControl.send = () => {};
       liveReconnect.now = () => {};
       cancelAnimationFrame(raf);
+      clearInterval(pruneTimer);
       clearTimeout(retry);
       const old = ws;
       ws = null;

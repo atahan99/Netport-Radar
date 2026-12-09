@@ -3,6 +3,7 @@
 // from the WebSocket/rAF wiring in live.ts so it can be tested directly.
 // Everything arriving over the socket is treated as untrusted input.
 
+import { CRUISE_TARGET } from '@/config';
 import { AIRCRAFT_TYPES, FLIGHT_PHASES, type Flight, type FlightEvent, type FlightPhase, type HomeAirport, type ServerMessage } from '@/types';
 
 export interface LiveFlight extends Flight {
@@ -14,6 +15,8 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isLat = (v: unknown) => isNum(v) && Math.abs(v) <= 90;
+const isLng = (v: unknown) => isNum(v) && Math.abs(v) <= 180;
 // Views index lookup tables by these, so an unknown value would throw in render.
 const isPhase = (v: unknown): v is FlightPhase => (FLIGHT_PHASES as readonly unknown[]).includes(v);
 const isType = (v: unknown) => (AIRCRAFT_TYPES as readonly unknown[]).includes(v);
@@ -25,6 +28,10 @@ const FIELD_CHECKS: Record<string, (v: unknown) => boolean> = {
   aircraftType: isType,
   liveryColor: isColor,
   geoCheck: (v) => v === 'ok' || v === 'moved' || v === 'impossible',
+  dstLat: isLat,
+  dstLng: isLng,
+  geoLat: isLat,
+  geoLng: isLng,
 };
 // Optional fields the server adds after open; absent on the target until then.
 const OPTIONAL_PATCH_KEYS: Record<string, string> = {
@@ -41,7 +48,7 @@ const OPTIONAL_PATCH_KEYS: Record<string, string> = {
 function validHomeAirports(list: unknown[]): HomeAirport[] {
   return list.filter(
     (a): a is HomeAirport =>
-      isObj(a) && isStr(a.id) && isStr(a.label) && isNum(a.lat) && isNum(a.lng) && typeof a.isVpn === 'boolean',
+      isObj(a) && isStr(a.id) && isStr(a.label) && isLat(a.lat) && isLng(a.lng) && typeof a.isVpn === 'boolean',
   );
 }
 
@@ -59,9 +66,11 @@ export function isFlight(v: unknown): v is Flight {
     isType(v.aircraftType) &&
     isStr(v.detectedProtocol) &&
     isStr(v.country) &&
-    isNum(v.dstLat) &&
-    isNum(v.dstLng) &&
+    isLat(v.dstLat) &&
+    isLng(v.dstLng) &&
     isNum(v.bytesTotal) &&
+    isNum(v.packetsTotal) &&
+    isNum(v.startedAt) &&
     isNum(v.arcProgress) &&
     typeof v.isLan === 'boolean'
   );
@@ -79,7 +88,7 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
   if (!isObj(v) || !isStr(v.type)) return null;
   switch (v.type) {
     case 'init':
-      return Array.isArray(v.homeAirports) && isObj(v.backend) && Array.isArray(v.flights)
+      return Array.isArray(v.homeAirports) && isObj(v.backend) && Array.isArray(v.backend.interfaces) && Array.isArray(v.flights)
         ? ({ ...v, homeAirports: validHomeAirports(v.homeAirports) } as unknown as ServerMessage)
         : null;
     case 'home_update':
@@ -215,7 +224,10 @@ export class LiveState {
   }
 
   private add(f: Flight, now: number): void {
-    const lf: LiveFlight = { ...f, phaseStartedAt: now, cruiseBase: f.arcProgress };
+    // The server always sends arcProgress 0. A flight already past cruise would sit at home
+    // (hold) or sweep the whole arc (descent), so start it at the hold point.
+    const at = f.phase === 'hold' || f.phase === 'descent' ? CRUISE_TARGET : f.arcProgress;
+    const lf: LiveFlight = { ...f, arcProgress: at, phaseStartedAt: now, cruiseBase: at };
     this.byId.set(lf.id, lf);
     this.flights.push(lf);
   }

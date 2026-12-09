@@ -37,7 +37,7 @@ export function makeFlight(over: Partial<Flight> = {}): Flight {
     bytesPerSec: 0,
     packetsTotal: 0,
     durationMs: 0,
-    arcProgress: 0.5,
+    arcProgress: 0,
     direction: 'outbound',
     isLan: false,
     startedAt: 0,

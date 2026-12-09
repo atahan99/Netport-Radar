@@ -12,6 +12,7 @@ import {
   setPlaneSelected,
   setPlaneLOD,
   recolorPlane,
+  retypePlane,
   triggerLandingFlare,
   updateLandingFlare,
   updateStrobes,
@@ -44,6 +45,7 @@ export function positionPlaneMesh(
   _fwdHint.set(nc.x, nc.y, nc.z);
   const banking = !reducedMotion() && (f.phase === 'hold' || (f.isLan && f.phase !== 'landed'));
   orientPlaneMesh(_pos, _fwdHint, o.quaternion, banking ? BANK_RAD : 0);
+  retypePlane(o, f); // before the scale and LOD calls below, which read what it rebuilds
   setPlaneSelected(o, opts.selected);
   // Taxi spool / landed shrink layers on top of the selection scale.
   o.scale.multiplyScalar(pose.scale);

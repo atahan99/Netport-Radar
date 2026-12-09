@@ -113,10 +113,9 @@ function getDotGeo(): THREE.BufferGeometry {
   return dotGeo;
 }
 
-export function createPlaneMesh(flight: Flight): THREE.Object3D {
+function buildPlane(group: THREE.Object3D, flight: Flight): void {
   const type = flight.aircraftType;
   const mat = getMaterial(flight.liveryColor, type === 'stealth');
-  const group = new THREE.Group();
   for (const g of getGeometries(type)) {
     const body = new THREE.Mesh(g, mat);
     body.userData.isBody = true;
@@ -144,7 +143,22 @@ export function createPlaneMesh(flight: Flight): THREE.Object3D {
   group.userData.strobeOff = hashId(flight.id) % 1200;
   group.userData.color = flight.liveryColor;
   group.userData.far = false;
+  group.userData.aircraftType = type;
+}
+
+export function createPlaneMesh(flight: Flight): THREE.Object3D {
+  const group = new THREE.Group();
+  buildPlane(group, flight);
   return group;
+}
+
+// Swap the silhouette when the server reclassifies a flight (2D swaps its icon the same way).
+// The children only hold shared geometry and materials, so removing them needs no dispose;
+// a running landing flare owns its materials and is kept.
+export function retypePlane(obj: THREE.Object3D, flight: Flight): void {
+  if (obj.userData.aircraftType === flight.aircraftType) return;
+  for (const c of [...obj.children]) if (c !== obj.userData.flare) obj.remove(c);
+  buildPlane(obj, flight);
 }
 
 // Swap between the detailed silhouette (near) and the shared dot (far).

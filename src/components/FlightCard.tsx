@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 import { Pin, PinOff, X } from 'lucide-react';
 import { useFlightsStore } from '@/store/flights';
 import { useFiltersStore } from '@/store/filters';
@@ -262,6 +262,15 @@ export default function FlightCard() {
   }, [mode, selectedId, viewMode]);
 
   const f = flights.find((x) => x.id === selectedId);
+  // The store only pushes when server data changes, so the progress bar of a
+  // flight that is moving along its arc needs its own clock.
+  const moving = f?.phase === 'cruise' || f?.phase === 'descent';
+  const [, tick] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!moving) return;
+    const id = setInterval(tick, 250);
+    return () => clearInterval(id);
+  }, [moving]);
   if (!f) {
     // Keep the flex slot so the board stays pinned left.
     return <div className="min-w-0 flex-1" aria-hidden />;

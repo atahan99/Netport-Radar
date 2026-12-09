@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useConnectionStore } from '@/store/connection';
 import { Button } from '@/components/ui/button';
@@ -6,9 +7,11 @@ import { liveReconnect } from '@/lib/live';
 export default function ReconnectingOverlay() {
   const reconnecting = useConnectionStore((s) => s.reconnecting);
   const attempt = useConnectionStore((s) => s.attempt);
-  const setReconnecting = useConnectionStore((s) => s.setReconnecting);
+  // Local, not setReconnecting(false): the next failed retry sets that true again 3 s later.
+  const [dismissed, setDismissed] = useState(false);
+  if (!reconnecting && dismissed) setDismissed(false); // connected: the next outage shows again
 
-  if (!reconnecting) return null;
+  if (!reconnecting || dismissed) return null;
 
   return (
     <div
@@ -26,7 +29,7 @@ export default function ReconnectingOverlay() {
         <Button size="sm" variant="outline" autoFocus onClick={() => liveReconnect.now()}>
           Try now
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setReconnecting(false)}>
+        <Button size="sm" variant="ghost" onClick={() => setDismissed(true)}>
           Dismiss
         </Button>
       </div>
