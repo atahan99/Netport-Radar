@@ -1,59 +1,56 @@
 // src/lib/themes.ts
-// Color themes for the 2D map, 3D globe, and HUD accent.
+// Color themes. Each theme is one object that sets the 2D map, the 3D globe,
+// the HUD panels, the departures board and the flight direction colors
+// together. applyTheme publishes the HUD tokens as CSS custom properties;
+// index.css derives the secondary shades (rules, dim text, hover fills) from them.
 //
-// 2D map: most themes share the Carto dark-matter vector style and genuinely
-// recolor its layers (background/water/land/lines/labels) via MapLibre paint
-// overrides — a real green/amber/blue map, not a CSS tint. "Arctic" swaps to the
-// light Positron style and "Satellite" swaps to real Esri World Imagery raster.
-// 3D globe: per-theme earth texture + tint + atmosphere glow. Planes keep livery.
+// 2D map: the vector themes repaint the Carto style's layers (background,
+// water, land, boundaries, labels) via MapLibre paint overrides. Daylight does
+// that on the light Positron style, the others on dark-matter. Earth is Esri
+// World Imagery raster. 3D globe: the same land/water/border colors through a
+// shader remap, or the night-lights photo for Earth. Planes keep livery.
 
 import type { StyleSpecification } from 'maplibre-gl';
 
-export type ThemeName =
-  | 'midnight'
-  | 'matrix'
-  | 'cyberpunk'
-  | 'amber'
-  | 'blueprint'
-  | 'arctic'
-  | 'satellite'
-  | 'night';
+export type ThemeName = 'midnight' | 'slate' | 'daylight' | 'terminal' | 'earth' | 'neon';
 
-// Per-layer recolor applied by layer type to the dark-matter style.
+// Per-layer recolor applied by layer type to the vector basemap.
 export interface MapRecolor {
-  background: string;
   water: string;
   land: string;
-  line: string;
-  text: string;
+  border: string;
+  label: string;
 }
 
 export interface Theme {
   id: ThemeName;
   label: string;
-  accent: string; // HUD accent (--theme-accent)
+  // Light theme: HUD panels use the light zinc remap in index.css, the globe gets a pale sky.
+  light?: boolean;
+  // Map and globe surface. Absent on a photo theme (Earth): imagery in 2D, the
+  // untouched texture in 3D, no country polygons.
+  water?: string;
+  land?: string;
+  border?: string; // country lines
+  mapLabel: string; // basemap text
+  panel: string; // HUD panel background (--panel)
+  panelBorder: string; // (--panel-border)
+  accent: string; // outbound flights, grouped arcs, focus (--theme-accent)
+  inbound: string; // inbound flights (--in-color)
+  boardBg: string; // (--board-bg)
+  boardInk: string; // (--board-ink)
+  flag: string; // SECURITY CHECK chip (--board-flag)
   atmosphere: string; // globe atmosphere glow
   atmosphereAlt?: number; // atmosphere thickness (default 0.16)
   globeImageUrl: string; // earth texture
-  // Two-color recolor of the 3D globe surface: the earth texture's luminance
-  // is remapped to these land/water colors in the fragment shader
-  // (lib/globe-material.ts), mirroring the 2D map recolor. Absent = realistic
-  // photo texture (Satellite).
-  globeLand?: string;
-  globeWater?: string;
-  globeBorder?: string; // globe country borders (else falls back to mapRecolor.line ?? accent)
-  bg: string; // app background
   mapStyle: string | StyleSpecification; // 2D base style
-  mapRecolor?: MapRecolor; // optional dark-base recolor (absent = native colors)
-  // Light basemap: HUD panels switch to light surfaces (see index.css).
-  light?: boolean;
 }
 
 const DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 const POSITRON = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json';
 
 // Real-Earth raster (Esri World Imagery — public, no key).
-const SATELLITE_STYLE: StyleSpecification = {
+const EARTH_STYLE: StyleSpecification = {
   version: 8,
   glyphs: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/fonts/{fontstack}/{range}.pbf',
   sources: {
@@ -66,115 +63,131 @@ const SATELLITE_STYLE: StyleSpecification = {
       attribution: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics',
     },
   },
-  layers: [{ id: 'esri', type: 'raster', source: 'esri' }],
+  // Dimmed so arcs, chips and labels stay readable over bright imagery.
+  layers: [
+    {
+      id: 'esri',
+      type: 'raster',
+      source: 'esri',
+      paint: { 'raster-brightness-max': 0.5, 'raster-saturation': -0.3 },
+    },
+  ],
 };
 
 const EARTH_DARK = '/textures/earth-dark.jpg';
-const EARTH_BLUE = '/textures/earth-blue-marble.jpg';
 const EARTH_NIGHT = '/textures/earth-night.jpg'; // NASA Black Marble (public domain)
 
 export const THEMES: Theme[] = [
   {
     id: 'midnight',
     label: 'Midnight',
-    accent: '#4285F4',
+    water: '#1b232b',
+    land: '#0d0f12',
+    border: '#4b5563',
+    mapLabel: '#8b93a1',
+    panel: '#0b0d10',
+    panelBorder: '#262b33',
+    accent: '#5b9dff',
+    inbound: '#34d399',
+    boardBg: '#0b0d10',
+    boardInk: '#ffb000',
+    flag: '#ff5f3d',
     atmosphere: '#3a82ff',
     globeImageUrl: EARTH_DARK,
-    // Exact Carto dark-matter palette (2D basemap): near-black land, gray-blue
-    // water, the style's country-boundary gray. The globe IS the 2D map.
-    globeLand: '#0e0e0e',
-    globeWater: '#2c353c',
-    globeBorder: '#666666',
-    bg: '#000000',
     mapStyle: DARK,
   },
   {
-    id: 'matrix',
-    label: 'Matrix',
-    accent: '#28ff8e',
-    atmosphere: '#00ff66',
+    id: 'slate',
+    label: 'Slate',
+    water: '#131a26',
+    land: '#1e2836',
+    border: '#44536a',
+    mapLabel: '#93a1b5',
+    panel: '#161d29',
+    panelBorder: '#2c394b',
+    accent: '#7aa2f7',
+    inbound: '#73daca',
+    boardBg: '#161d29',
+    boardInk: '#e0af68',
+    flag: '#f7768e',
+    atmosphere: '#7aa2f7',
     globeImageUrl: EARTH_DARK,
-    // Same palette as the 2D recolor below: continents = background, oceans =
-    // water, borders = line (via the globeBorderColor fallback).
-    globeLand: '#072a17',
-    globeWater: '#00110b',
-    bg: '#000a04',
     mapStyle: DARK,
-    // background = continents (at world zoom the visible "land" is the basemap
-    // background layer); water = oceans. Keep continents a clear notch brighter
-    // than oceans so landmasses read as shapes, with line/text bright on top.
-    mapRecolor: { background: '#072a17', water: '#00110b', land: '#0a3a20', line: '#00c853', text: '#54ff9a' },
   },
   {
-    id: 'cyberpunk',
-    label: 'Cyberpunk',
-    accent: '#ff3cac',
-    atmosphere: '#ff2bd6',
-    atmosphereAlt: 0.2,
-    globeImageUrl: EARTH_DARK,
-    globeLand: '#1c0a3a',
-    globeWater: '#0a0018',
-    bg: '#0a0016',
-    mapStyle: DARK,
-    mapRecolor: { background: '#1c0a3a', water: '#0a0018', land: '#24114a', line: '#ff45b0', text: '#46ecff' },
-  },
-  {
-    id: 'amber',
-    label: 'Amber CRT',
-    accent: '#ffb000',
-    atmosphere: '#ffb000',
-    globeImageUrl: EARTH_DARK,
-    globeLand: '#2a1800',
-    globeWater: '#0c0600',
-    bg: '#0a0600',
-    mapStyle: DARK,
-    mapRecolor: { background: '#2a1800', water: '#0c0600', land: '#352000', line: '#e09600', text: '#ffd166' },
-  },
-  {
-    id: 'blueprint',
-    label: 'Blueprint',
-    accent: '#4d9fff',
-    atmosphere: '#1e6fff',
-    globeImageUrl: EARTH_DARK,
-    globeLand: '#0c2147',
-    globeWater: '#00163a',
-    bg: '#00040d',
-    mapStyle: DARK,
-    mapRecolor: { background: '#0c2147', water: '#00163a', land: '#0e2a55', line: '#4a90ff', text: '#9cc4ff' },
-  },
-  {
-    id: 'arctic',
-    label: 'Arctic',
+    id: 'daylight',
+    label: 'Daylight',
     light: true,
-    accent: '#0ea5e9',
+    // mapLabel, accent and inbound are a step darker than the first palette
+    // (#56606b, #1f6feb, #1a7f37) to hold 4.5:1 on water, on the accent's own
+    // tint chip and on the board's selected row.
+    water: '#c9d6e2',
+    land: '#f3efe6',
+    border: '#aab2bb',
+    mapLabel: '#525c67',
+    panel: '#ffffff',
+    panelBorder: '#d5d9de',
+    accent: '#1b61ce',
+    inbound: '#197934',
+    boardBg: '#fffdf8',
+    boardInk: '#24292f',
+    flag: '#cf222e',
     atmosphere: '#aee3ff',
     atmosphereAlt: 0.12,
     globeImageUrl: EARTH_DARK,
-    // Exact Carto Positron palette (2D basemap): near-white land, pale
-    // blue-gray water, neutral gray borders.
-    globeLand: '#fafaf8',
-    globeWater: '#d4dadc',
-    globeBorder: '#9aa0a6',
-    bg: '#0a1118',
-    mapStyle: POSITRON, // real light basemap
+    mapStyle: POSITRON,
   },
   {
-    id: 'satellite',
-    label: 'Satellite',
+    id: 'terminal',
+    label: 'Terminal',
+    water: '#050d09',
+    land: '#0c1f15',
+    border: '#1f6e42',
+    mapLabel: '#58b47e',
+    panel: '#07120c',
+    panelBorder: '#17402a',
+    accent: '#4ade80',
+    inbound: '#a3e635',
+    boardBg: '#07120c',
+    boardInk: '#86efac',
+    flag: '#fbbf24',
+    atmosphere: '#4ade80',
+    globeImageUrl: EARTH_DARK,
+    mapStyle: DARK,
+  },
+  {
+    id: 'earth',
+    label: 'Earth',
+    mapLabel: '#e5edf5',
+    panel: '#0b1016',
+    panelBorder: '#2a3440',
     accent: '#7dd3fc',
-    atmosphere: '#6fb7ff',
-    globeImageUrl: EARTH_BLUE, // real NASA blue-marble earth
-    bg: '#01030a',
-    mapStyle: SATELLITE_STYLE, // real Esri imagery
-  },
-  {
-    id: 'night',
-    label: 'Night',
-    accent: '#ffb347',
+    inbound: '#86efac',
+    boardBg: '#0b1016',
+    boardInk: '#ffd08a',
+    flag: '#ff7a59',
     atmosphere: '#6fa8ff',
     globeImageUrl: EARTH_NIGHT, // city lights; photo path (no land/water remap)
-    bg: '#000000',
-    mapStyle: DARK, // no night-lights vector basemap: 2D matches Midnight
+    mapStyle: EARTH_STYLE,
+  },
+  {
+    id: 'neon',
+    label: 'Neon',
+    water: '#0d0a1c',
+    land: '#1a1433',
+    border: '#6d4fc4',
+    mapLabel: '#a99ad8',
+    panel: '#110d22',
+    panelBorder: '#2e2552',
+    accent: '#f472b6',
+    inbound: '#22d3ee',
+    boardBg: '#110d22',
+    boardInk: '#f0abfc',
+    flag: '#fde047',
+    atmosphere: '#f472b6',
+    atmosphereAlt: 0.2,
+    globeImageUrl: EARTH_DARK,
+    mapStyle: DARK,
   },
 ];
 
@@ -182,12 +195,47 @@ export const THEME_BY_ID: Record<ThemeName, Theme> = Object.fromEntries(
   THEMES.map((t) => [t.id, t]),
 ) as Record<ThemeName, Theme>;
 
+// Themes removed in the six-theme lineup, mapped to their successors so a
+// stored name keeps working.
+const RENAMED: Record<string, ThemeName> = {
+  matrix: 'terminal',
+  amber: 'terminal',
+  cyberpunk: 'neon',
+  blueprint: 'slate',
+  arctic: 'daylight',
+  satellite: 'earth',
+  night: 'earth',
+};
+
+/** A stored theme name as a current one: renamed themes go to their successor, unknown ones to Midnight. */
+export function resolveTheme(name: unknown): ThemeName {
+  if (typeof name !== 'string') return 'midnight';
+  if (Object.hasOwn(THEME_BY_ID, name)) return name as ThemeName;
+  return Object.hasOwn(RENAMED, name) ? RENAMED[name] : 'midnight';
+}
+
+/** The basemap recolor for a theme, or undefined for a photo theme. */
+export function mapRecolorOf(t: Theme): MapRecolor | undefined {
+  return t.water && t.land && t.border
+    ? { water: t.water, land: t.land, border: t.border, label: t.mapLabel }
+    : undefined;
+}
+
 export function applyTheme(name: ThemeName): void {
-  const t = THEME_BY_ID[name] ?? THEME_BY_ID.midnight;
+  const t = THEME_BY_ID[resolveTheme(name)];
   const r = document.documentElement;
   r.dataset.theme = t.id;
-  r.style.setProperty('--theme-accent', t.accent);
-  r.style.setProperty('--theme-bg', t.bg);
   r.dataset.themeMode = t.light ? 'light' : 'dark';
   r.style.colorScheme = t.light ? 'light' : 'dark';
+  const vars: Record<string, string> = {
+    '--theme-accent': t.accent,
+    '--theme-bg': t.water ?? '#000000',
+    '--in-color': t.inbound,
+    '--panel': t.panel,
+    '--panel-border': t.panelBorder,
+    '--board-bg': t.boardBg,
+    '--board-ink': t.boardInk,
+    '--board-flag': t.flag,
+  };
+  for (const [k, v] of Object.entries(vars)) r.style.setProperty(k, v);
 }

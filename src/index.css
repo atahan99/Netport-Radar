@@ -41,16 +41,22 @@
   --ring: 217 91% 60%;
   --radius: 0.5rem;
 
-  /* Departures board: amber on black, the same in every dark theme. Text
-     tokens hold 4.5:1 on --board-bg and on the selected row (--board-row). */
-  --board-bg: #000000;
-  --board-row: #1f1700;
+  /* Theme tokens. applyTheme (lib/themes.ts) sets these on the root element for
+     the picked theme; the values here are Midnight's, for the first paint. */
+  --theme-accent: #5b9dff;
+  --in-color: #34d399;
+  --panel: #0b0d10;
+  --panel-border: #262b33;
+  --board-bg: #0b0d10;
   --board-ink: #ffb000;
-  --board-dim: #b0822a;
-  --board-rule: #3d2e0a;
-  --board-hold: #ffe45c;
-  --board-descent: #ff8a4c;
   --board-flag: #ff5f3d;
+  /* Departures board shades, derived from the theme's board tokens. Text
+     tokens hold 4.5:1 on --board-bg and on the selected row (--board-row). */
+  --board-row: color-mix(in srgb, var(--board-ink) 8%, var(--board-bg));
+  --board-dim: color-mix(in srgb, var(--board-ink) 75%, var(--board-bg));
+  --board-rule: color-mix(in srgb, var(--board-ink) 22%, var(--board-bg));
+  --board-hold: color-mix(in srgb, var(--board-ink), #ffff99);
+  --board-descent: color-mix(in srgb, var(--board-ink), var(--board-flag));
   --board-flag-ink: #000000;
   /* Home and VPN exit labels on the 2D map. */
   --home-ink: #ffffff;
@@ -58,14 +64,7 @@
   --label-halo: #000000;
 }
 [data-theme-mode='light'] {
-  --board-bg: #fffdf6;
-  --board-row: #f3ead2;
-  --board-ink: #3a2a00;
-  --board-dim: #6e5a2c;
-  --board-rule: #d9cba3;
   --board-hold: #8a5a00;
-  --board-descent: #b93a0a;
-  --board-flag: #b3261e;
   --board-flag-ink: #ffffff;
   --home-ink: #18181b;
   --home-vpn: #6d28d9;
@@ -241,20 +240,31 @@ body {
   color: rgb(63 63 70 / 0.8);
 }
 
-/* Light themes (Arctic): HUD panels switch to light surfaces. Tailwind v4
-   compiles text/border/zinc classes to var(--color-*), so remapping the zinc
-   scale inside .hud-panel flips every panel without touching its markup.
-   Literal hex here, not var(): these variables are being redefined in this
-   scope. Opacity-blended black/zinc backgrounds compile to literals, hence
-   the explicit background. Unlayered, so it wins over Tailwind utilities. */
-/* All HUD panels: a soft shadow so they lift off the basemap instead of
-   blending into it (Midnight's panels and land are nearly the same shade). */
+/* All HUD panels take the theme's panel colour and border, and a soft shadow so
+   they lift off the basemap (panels and land are nearly the same shade).
+   Tailwind v4 compiles text/border/zinc classes to var(--color-*), so remapping
+   the zinc scale inside .hud-panel re-inks every panel without touching its
+   markup: fills and rules from the panel tokens, small labels at 4.5:1 on them.
+   Opacity-blended black/zinc backgrounds compile to literals, hence the
+   explicit background. Unlayered, so it wins over Tailwind utilities. */
 .hud-panel {
   box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.65);
+  background-color: color-mix(in srgb, var(--panel) 92%, transparent);
+  border-color: var(--panel-border);
+  --color-zinc-950: var(--panel);
+  --color-zinc-900: color-mix(in srgb, var(--panel-border) 35%, var(--panel));
+  --color-zinc-800: var(--panel-border);
+  --color-zinc-500: color-mix(in srgb, #ffffff 52%, var(--panel));
 }
+/* The filter drawer and the theme list are opaque. */
+.hud-panel[role='dialog'],
+.hud-panel[role='listbox'] {
+  background-color: var(--panel);
+}
+/* Light themes (Daylight): the zinc scale flips to dark ink on light fills.
+   Literal hex here, not var(): these variables are being redefined in this scope. */
 [data-theme-mode='light'] .hud-panel {
   color-scheme: light;
-  background-color: rgb(255 255 255 / 0.9);
   --color-black: #ffffff;
   --color-zinc-950: #fafafa;
   --color-zinc-900: #f4f4f5;
@@ -295,14 +305,11 @@ body {
   --color-teal-900: #ccfbf1;
   --color-purple-900: #f3e8ff;
   --color-pink-900: #fce7f3;
-  /* Arctic's sky accent is 2.8:1 on white; sky-700 for text, rings and stripes. */
-  --theme-accent: #0369a1;
-  --in-color: #15803d;
 }
 
 /* Departures board. Remaps the zinc scale to the board tokens, as the light
    panels do above, so the log rows and tabs re-ink without new markup. After
-   the light .hud-panel rule and more specific, so it wins in Arctic too. */
+   the light .hud-panel rule and more specific, so it wins in Daylight too. */
 .hud-panel.fids,
 [data-theme-mode='light'] .hud-panel.fids {
   background-color: var(--board-bg);
@@ -323,7 +330,7 @@ body {
   border-color: var(--board-rule);
 }
 
-/* Toolbar control outline: 4:1 on the dark panel, 5.3:1 on the light one. A class
+/* Toolbar control outline: 3.2:1 or better on every theme's panel. A class
    for the same reason as above. */
 .strip-control {
   border-color: #6b6b76;

@@ -62,7 +62,7 @@ const DEFAULT_ALT = 1.7;
 
 
 // Stable empty list so react-globe.gl doesn't rebuild polygons every render when
-// the theme has no country layer (Midnight / Satellite keep the photo earth).
+// the theme has no country layer (Earth keeps the photo earth).
 const NO_POLYGONS: object[] = [];
 const NO_ITEMS: object[] = [];
 

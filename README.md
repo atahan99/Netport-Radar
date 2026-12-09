@@ -15,7 +15,7 @@ physically possible. It is read-only and never blocks or alters your traffic.
 The only packets it sends itself are listed under
 [What leaves the machine](#what-leaves-the-machine).
 
-![Demo mode with simulated traffic: the departures board and live flights on the 2D map, a flagged flight selected with its security check, then the Night 3D globe](docs/demo.gif)
+![Demo mode with simulated traffic: the departures board and live flights on the 2D map, a flagged flight selected with its security check, then the 3D globe with city lights](docs/demo.gif)
 
 *Demo mode (`npm run dev:demo`), simulated traffic.*
 
@@ -69,7 +69,7 @@ docker run -d --name netport-radar --init \
   --network host \
   --cap-drop ALL --cap-add NET_RAW --cap-add NET_ADMIN \
   --read-only --tmpfs /tmp \
-  ghcr.io/atahan99/netport-radar:0.6.0
+  ghcr.io/atahan99/netport-radar:0.7.0
 ```
 
 Then open http://localhost:8080. `docker logs netport-radar` shows the startup
@@ -110,7 +110,7 @@ What the container can't do:
 
 The image is about 180 MB to pull (790 MB unpacked: Node, Wireshark's
 dissectors and the GeoIP database). Release images carry a build provenance
-attestation: `gh attestation verify oci://ghcr.io/atahan99/netport-radar:0.6.0
+attestation: `gh attestation verify oci://ghcr.io/atahan99/netport-radar:0.7.0
 --owner atahan99`. To build it yourself, run `docker build -t netport-radar .`.
 
 ### Demo, no capture
@@ -218,7 +218,7 @@ capabilities the container is started with.
   `NETPORT_HOME_LAT` and `NETPORT_HOME_LNG` to skip it.
 - Reverse DNS lookups for remote IPs, at most 32 at a time.
 - Traceroute probes, only when you click Traceroute on a flight card.
-- Map tiles from CARTO, and Esri imagery for the Satellite theme, requested by
+- Map tiles from CARTO, and Esri imagery for the Earth theme, requested by
   the browser.
 
 Session logs stay in memory unless you set `NETPORT_SESSION_LOG=<dir>`.
@@ -268,8 +268,10 @@ Design notes are in [docs/design/](docs/design/) and decision records in
 
 ## Features
 
-- 2D map (MapLibre) and 3D globe (three.js), eight themes. Night shows the
-  globe's city lights.
+- 2D map (MapLibre) and 3D globe (three.js), six themes: Midnight, Slate,
+  Daylight, Terminal, Earth and Neon. A theme sets the map, the panels, the
+  board and the direction colours together. Earth uses satellite imagery in 2D
+  and the globe's city lights in 3D.
 - Departures and Arrivals boards, a Log tab with every connection, and a
   flight card with host, process, bytes, the pin check and on-demand
   traceroute (macOS and Linux).
@@ -386,9 +388,9 @@ npm run test:e2e          # Playwright smoke test in demo mode
 | --- | --- |
 | ![Flight card with the location check: the round-trip time rules out GeoIP's San Francisco, so the pin is drawn dashed as an estimate](docs/screenshot-flight-card.png) | ![Filter drawer](docs/screenshot-filters.png) |
 
-| Grouped view, Night theme | Log tab and session stats |
+| Grouped view, Earth globe | Log tab and session stats |
 | --- | --- |
-| ![Grouped view: one arc per destination country on the Night globe](docs/screenshot-grouped-night.png) | ![Log tab with full connection detail and the session stats expanded to show the flags](docs/screenshot-log-country.png) |
+| ![Grouped view: one arc per destination country on the city-lights globe](docs/screenshot-grouped-night.png) | ![Log tab with full connection detail and the session stats expanded to show the flags](docs/screenshot-log-country.png) |
 
 ## Credits and licence
 

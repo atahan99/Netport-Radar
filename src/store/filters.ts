@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
-import type { ThemeName } from '@/lib/themes';
+import { resolveTheme, type ThemeName } from '@/lib/themes';
 import type { TrailStyle } from '@/lib/trail-color';
 
 export type DnsDensity = 'sample' | 'all' | 'none';
@@ -185,6 +185,11 @@ export const useFiltersStore = create<FilterState>()(
     {
       name: 'netport-filters',
       storage: createJSONStorage(() => sessionStorage),
+      // A stored theme that has since been removed (matrix, arctic, ...) becomes its successor.
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<FilterState>;
+        return { ...current, ...p, theme: resolveTheme(p.theme ?? current.theme) };
+      },
       // Persist preferences only — NOT the transient drawer state, and NOT
       // appSearch/isolatedCountry: a fresh tab should never start with
       // hidden traffic the user can't see they enabled last session.

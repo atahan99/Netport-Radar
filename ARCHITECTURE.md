@@ -203,10 +203,24 @@ the queue, and the memo compares them by value.
 
 ### Theming
 
-`lib/themes.ts` has eight themes. The 2D map recolors the CARTO
-dark-matter style per layer type, or switches to Positron or Esri imagery. The
-globe uses the same palette: a fragment shader in `lib/globe-material.ts` maps the
-earth texture's luminance bands to the theme's land and water colors.
+`lib/themes.ts` has six themes: Midnight, Slate, Daylight, Terminal, Earth and
+Neon. Each is one object with the map colors (water, land, border, label), the
+panel and board colors, the accent (outbound flights, grouped arcs, focus), the
+inbound color and the flag color. `applyTheme` publishes the panel, board and
+direction tokens as CSS custom properties on the root element. `index.css`
+consumes them: `.hud-panel` takes the panel color and remaps the zinc scale,
+and the board's row, dim, rule, hold and descent shades are `color-mix`
+derivations of the board tokens. Daylight is the one light theme and also
+switches the panels' zinc scale to dark ink.
+
+The 2D map recolors the CARTO vector style per layer type (dark-matter, or
+Positron for Daylight) and leaves roads in the style's own colors. Earth uses
+dimmed Esri imagery. The globe uses the same land, water and border colors: a
+fragment shader in `lib/globe-material.ts` maps the earth texture's luminance
+bands to them. Earth's globe is the night-lights photo.
+
+`resolveTheme` maps the names of removed themes to their successors, and the
+filters store applies it when it rehydrates.
 
 ### Demo mode
 

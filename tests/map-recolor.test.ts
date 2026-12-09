@@ -3,11 +3,10 @@ import { recolorValue } from '../src/lib/map-recolor';
 import type { MapRecolor } from '../src/lib/themes';
 
 const rc: MapRecolor = {
-  background: '#bg',
   water: '#water',
   land: '#land',
-  line: '#line',
-  text: '#text',
+  border: '#border',
+  label: '#label',
 };
 
 describe('recolorValue', () => {
@@ -17,7 +16,7 @@ describe('recolorValue', () => {
   });
 
   it('maps the background layer to the continent color', () => {
-    expect(recolorValue('background-color', 'background', rc)).toBe('#bg');
+    expect(recolorValue('background-color', 'background', rc)).toBe('#land');
   });
 
   it('splits fill-color into water vs. land by layer id', () => {
@@ -27,9 +26,15 @@ describe('recolorValue', () => {
     expect(recolorValue('fill-color', 'landuse_park', rc)).toBe('#land');
   });
 
-  it('maps line and text colors', () => {
-    expect(recolorValue('line-color', 'boundary_country', rc)).toBe('#line');
-    expect(recolorValue('text-color', 'place_label', rc)).toBe('#text');
+  it('maps boundary lines, waterways and text', () => {
+    expect(recolorValue('line-color', 'boundary_country_inner', rc)).toBe('#border');
+    expect(recolorValue('line-color', 'waterway', rc)).toBe('#water');
+    expect(recolorValue('text-color', 'place_label', rc)).toBe('#label');
+  });
+
+  it('leaves roads and rail in the base style colors', () => {
+    expect(recolorValue('line-color', 'road_mot_fill_noramp', rc)).toBeUndefined();
+    expect(recolorValue('line-color', 'rail', rc)).toBeUndefined();
   });
 
   it('leaves untouched properties alone', () => {

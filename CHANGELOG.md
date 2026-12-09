@@ -4,6 +4,27 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 
 ## Unreleased
 
+### Changed
+- Six themes replace the eight: Midnight (default), Slate, Daylight, Terminal,
+  Earth and Neon. A theme now sets the map, the panels, the board and the
+  direction colours together. Before, a theme recoloured the map and set an
+  accent, and the panels stayed black with an amber board.
+- A stored theme name maps to its successor: Matrix and Amber CRT to Terminal,
+  Cyberpunk to Neon, Blueprint to Slate, Arctic to Daylight, Satellite and
+  Night to Earth.
+- Midnight has slightly darker water, and its panels and board are tinted off
+  pure black. Earth dims the satellite imagery in 2D and shows the city-lights
+  globe in 3D. Daylight is the one light theme.
+- Roads and rail keep the base map's own colours in every theme. Before, the
+  recoloured themes drew them in the border colour.
+- The theme list in the toolbar follows the theme, as the other panels do.
+
+### Fixed
+- The 3D globe drew land in the theme's water colour and oceans in its land
+  colour. It now matches the 2D map.
+
+## 0.7.0 (2026-12-09)
+
 ### Added
 - pcap replay: `NETPORT_PCAP=file` plays a capture file through the real
   tshark, parser and flow tracker with no capture permission. The tracker runs
@@ -26,6 +47,7 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
   count, and the log uses the same text size as the other two tabs.
 - The root-binary warning is a glowing warning icon at the end of the toolbar,
   in place of a banner over the map. It opens the info card on a Warnings tab.
+- The Docker image is built on Node 26.
 
 ### Fixed
 - The 3D globe's setup step could be skipped when the library reported ready

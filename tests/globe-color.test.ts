@@ -18,17 +18,17 @@ describe('rgba', () => {
 });
 
 describe('globeBorderColor', () => {
-  it('prefers globeBorder, then mapRecolor.line, then accent', () => {
-    expect(globeBorderColor(THEME_BY_ID.midnight)).toBe('#666666');
-    expect(globeBorderColor(THEME_BY_ID.matrix)).toBe('#00c853');
-    expect(globeBorderColor(THEME_BY_ID.satellite)).toBe(THEME_BY_ID.satellite.accent);
+  it('is the theme border, or the accent on a photo theme', () => {
+    expect(globeBorderColor(THEME_BY_ID.midnight)).toBe('#4b5563');
+    expect(globeBorderColor(THEME_BY_ID.terminal)).toBe('#1f6e42');
+    expect(globeBorderColor(THEME_BY_ID.earth)).toBe(THEME_BY_ID.earth.accent);
   });
 });
 
 describe('useVectorPolygons', () => {
-  it('true for themed vector globes, false for satellite photo', () => {
+  it('true for themed vector globes, false for the Earth photo', () => {
     expect(useVectorPolygons(THEME_BY_ID.midnight)).toBe(true);
-    expect(useVectorPolygons(THEME_BY_ID.satellite)).toBe(false);
+    expect(useVectorPolygons(THEME_BY_ID.earth)).toBe(false);
   });
 });
 

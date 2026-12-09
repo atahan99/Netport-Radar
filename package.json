@@ -1,7 +1,7 @@
 {
   "name": "netport-radar",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Read-only local network monitor with privilege-separated packet capture. Your machine is an airport and every connection is a flight on a 2D map or 3D globe.",
   "license": "MIT",
   "type": "module",

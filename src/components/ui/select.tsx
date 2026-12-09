@@ -38,7 +38,7 @@ function SelectContent({
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         className={cn(
-          'z-50 overflow-hidden rounded-md border border-zinc-800 bg-zinc-950 text-zinc-200 shadow-xl',
+          'hud-panel z-50 overflow-hidden rounded-md border border-zinc-800 bg-zinc-950 text-zinc-200 shadow-xl',
           className,
         )}
         position={position}

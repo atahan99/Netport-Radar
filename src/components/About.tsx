@@ -10,7 +10,7 @@ import { APP_NAME, REPO_URL } from '@/config';
 const SOURCES: { name: string; href: string; what: string }[] = [
   { name: 'CARTO', href: 'https://carto.com/attributions', what: 'basemap tiles and styles' },
   { name: 'OpenStreetMap contributors', href: 'https://www.openstreetmap.org/copyright', what: 'map data (ODbL)' },
-  { name: 'Esri World Imagery', href: 'https://www.esri.com/', what: 'Satellite theme imagery' },
+  { name: 'Esri World Imagery', href: 'https://www.esri.com/', what: 'Earth theme imagery' },
   { name: 'MaxMind GeoLite2', href: 'https://www.maxmind.com', what: 'IP geolocation, via geoip-lite' },
   { name: 'NASA Visible Earth', href: 'https://visibleearth.nasa.gov/', what: 'globe textures, via three-globe' },
   { name: 'Natural Earth', href: 'https://www.naturalearthdata.com/', what: 'country shapes (public domain)' },

@@ -222,7 +222,7 @@ export function makeDestPinEl(): HTMLDivElement {
 }
 
 export function makeHomeEl(home: HomeAirport): HTMLDivElement {
-  // Set per theme mode in index.css: light ink and a dark halo on dark basemaps, the reverse on Arctic.
+  // Set per theme mode in index.css: light ink and a dark halo on dark basemaps, the reverse on Daylight.
   const color = home.isVpn ? 'var(--home-vpn, #a78bfa)' : 'var(--home-ink, #ffffff)';
   const halo = 'var(--label-halo, #000)';
   const wrap = document.createElement('div');

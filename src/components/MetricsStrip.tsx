@@ -52,9 +52,9 @@ function exportLog() {
   downloadFile(lines, 'application/x-ndjson', 'ndjson');
 }
 
-// Three dots (accent, land, water) so themes are recognizable before picking.
+// Three dots (accent, board ink, land) so themes are recognizable before picking.
 function ThemeSwatch({ theme: t }: { theme: Theme }) {
-  const colors = [t.accent, t.globeLand ?? t.bg, t.globeWater ?? t.atmosphere];
+  const colors = [t.accent, t.boardInk, t.land ?? t.panel];
   return (
     <span className="ml-3 flex shrink-0 gap-0.5" aria-hidden="true">
       {colors.map((c, i) => (

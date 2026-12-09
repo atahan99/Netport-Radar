@@ -10,12 +10,12 @@ export function rgba(hex: string, a: number): string {
 
 /** Border stroke color for themed country polygons. */
 export function globeBorderColor(theme: Theme): string {
-  return theme.globeBorder ?? theme.mapRecolor?.line ?? theme.accent;
+  return theme.border ?? theme.accent;
 }
 
 /** Whether the theme draws vector country polygons on the globe. */
 export function useVectorPolygons(theme: Theme): boolean {
-  return !!theme.globeLand;
+  return !!theme.land;
 }
 
 // Caps are fully transparent: the land itself comes from the shader-recolored
@@ -43,6 +43,6 @@ export function borderAlphaForAltitude(altitude: number): number {
 
 /** Home-airport ring and label color (VPN = purple, else white; darker on a light globe). */
 export function homeRingColor(isVpn: boolean, light = false): string {
-  if (light) return isVpn ? '#6d28d9' : '#18181b'; // 5:1 or better on Arctic's land and water
+  if (light) return isVpn ? '#6d28d9' : '#18181b'; // 5:1 or better on Daylight's land and water
   return isVpn ? '#a78bfa' : '#ffffff'; // violet-400: readable on the dark globe
 }
