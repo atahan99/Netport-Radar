@@ -1,18 +1,363 @@
 # Netport-Radar
 
-A read-only network monitor that draws every connection on your machine as a
-flight: each TCP/UDP/ICMP flow takes off from your computer toward the remote
-IP's country, on a 2D map or a 3D globe. Capture and protocol dissection run
-locally and never block, inject or modify traffic.
+[![CI](https://github.com/atahan99/Netport-Radar/actions/workflows/ci.yml/badge.svg)](https://github.com/atahan99/Netport-Radar/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/atahan99/Netport-Radar/actions/workflows/codeql.yml/badge.svg)](https://github.com/atahan99/Netport-Radar/actions/workflows/codeql.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node >=22](https://img.shields.io/badge/node-%3E%3D22-339933.svg)](package.json)
 
-Capture needs root. The parts that face the network (the WebSocket and HTTP
-servers, the protocol dissectors) don't, and this project is built around
-keeping them apart.
+Netport-Radar is a local network monitor that draws every TCP, UDP and ICMP
+flow on your machine as a flight from your computer to the remote server, on a
+2D map or a 3D globe, labelled with the process that opened it. Wireshark shows
+you packets, Little Snitch decides which connections may happen, and Sniffnet
+counts traffic. This tool answers where the traffic goes and which program sent
+it, and it uses the TCP handshake time to check whether the GeoIP location is
+physically possible. It is read-only and never blocks or alters your traffic.
+The only packets it sends itself are listed under
+[What leaves the machine](#what-leaves-the-machine).
 
-![Demo: live flights on the 2D map, selecting a CloudFront flight whose server name places it in Frankfurt, then the 3D globe](docs/demo.gif)
+![Demo mode with simulated traffic: the departures board and live flights on the 2D map, a flagged flight selected with its security check, then the Night 3D globe](docs/demo.gif)
 
-To look around without Wireshark or root: `npm install && npm run dev:demo`
-(simulated flights).
+*Demo mode (`npm run dev:demo`), simulated traffic.*
+
+## Quick start
+
+You need Node 22 or newer and Wireshark, which provides `tshark` and `dumpcap`
+(`brew install --cask wireshark` or `brew install wireshark` on macOS,
+`apt install tshark` on Debian and Ubuntu). Wireshark 5 is recommended; 4.x
+works. Without Wireshark the server falls back to `tcpdump`, which guesses
+protocols from port numbers and sees no host names.
+
+### Without sudo (recommended)
+
+Give your account capture access once:
+
+- macOS: install Wireshark's ChmodBPF helper. It gives the `access_bpf` group
+  read access to the capture devices.
+- Linux: run `sudo dpkg-reconfigure wireshark-common` (answer yes) and
+  `sudo usermod -aG wireshark "$USER"`, then log in again. Alternatively,
+  `sudo setcap cap_net_raw,cap_net_admin=eip` on `dumpcap` (and on `tcpdump`
+  if you use that backend).
+
+`tshark -D` should now list interfaces without sudo. Then:
+
+```bash
+npm install
+npm start                 # builds, then serves http://localhost:8080
+```
+
+Nothing runs as root.
+
+### With sudo
+
+```bash
+npm install
+npm run build             # as your user, so dist/ is never root-owned
+sudo npm run serve        # http://localhost:8080
+```
+
+The server starts a small root broker for capture and drops itself to your
+user. Read [Limitations](#limitations) before using this mode.
+
+### Run with Docker (Linux)
+
+The image is for Linux hosts only. Docker Desktop on macOS and Windows runs
+containers inside a Linux VM, so the container would capture the VM's traffic
+and never see your machine's. On macOS, use one of the two setups above.
+
+```bash
+docker run -d --name netport-radar --init \
+  --network host \
+  --cap-drop ALL --cap-add NET_RAW --cap-add NET_ADMIN \
+  --read-only --tmpfs /tmp \
+  ghcr.io/atahan99/netport-radar:0.6.0
+```
+
+Then open http://localhost:8080. `docker logs netport-radar` shows the startup
+lines, and `docker rm -f netport-radar` removes it.
+
+- `--network host` puts the container in the host's network namespace. It
+  captures on the host's interfaces, and the two servers listen on the host's
+  `127.0.0.1`, the same as a run from source. No port is published.
+- `--cap-drop ALL --cap-add NET_RAW --cap-add NET_ADMIN` leaves these two
+  capabilities as the only ones any process in the container can get. In the
+  image only `dumpcap` has them, as file capabilities set at build time. The
+  server and `tshark` run as uid 1000 with none.
+- `--init` adds Docker's small init as PID 1 (also uid 1000) so capture
+  processes left behind by a crash are reaped.
+- `--read-only --tmpfs /tmp` makes the image's filesystem immutable. The
+  server only writes a compile cache under `/tmp`.
+
+No process in the container is root. This is the capability-based capture from
+[Without sudo](#without-sudo-recommended), set up inside the image instead of
+on your system ([ADR 0001](docs/adr/0001-sudo-root-broker.md)). If a capability
+is missing the container exits at once and says which flags to add. Leave out
+`--security-opt no-new-privileges`: it makes the kernel ignore `dumpcap`'s file
+capabilities, and the container exits with a message about that too.
+
+Pass [configuration](#configuration) with `-e`, for example
+`-e NETPORT_IFACE=wlan0`. With `-e NETPORT_BIND=0.0.0.0` the tokenized URL for
+other devices is printed in `docker logs netport-radar`.
+
+What the container can't do:
+
+- Process names. Every flight shows `—` as its process. The image has no
+  `lsof`, and inside a container it would only list the container's own
+  sockets. Seeing the host's would take `--pid=host` and root, which this
+  image avoids.
+- The image ships Debian 12's tshark 4.0, so there is no per-packet process
+  info either way.
+- Traceroute runs in its default UDP mode, the one that needs no capability.
+
+The image is about 180 MB to pull (790 MB unpacked: Node, Wireshark's
+dissectors and the GeoIP database). Release images carry a build provenance
+attestation: `gh attestation verify oci://ghcr.io/atahan99/netport-radar:0.6.0
+--owner atahan99`. To build it yourself, run `docker build -t netport-radar .`.
+
+### Demo, no capture
+
+```bash
+npm install
+npm run dev:demo          # simulated flights on http://localhost:5173
+```
+
+## How it works
+
+![Data flow: the root broker captures raw packets and lsof data and streams them over a nonce-gated Unix socket to the unprivileged server, which dissects them, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
+
+1. Under sudo, a root broker (`server/priv-broker.ts`) runs `dumpcap` and
+   `lsof`. It parses nothing.
+2. `dumpcap` writes raw pcap into a Unix socket; the server, now running as
+   you, feeds it to `tshark -r /dev/stdin` for dissection.
+3. The flow tracker turns packets into flights: phase, bytes, host name,
+   process, GeoIP pin and the pin check.
+4. A WebSocket on `127.0.0.1:8090` sends a snapshot on connect, then batched
+   changes every 100 ms.
+5. The React client animates the planes and draws the map or globe.
+
+Without sudo, steps 1 and 2 collapse into one `tshark` process running as you.
+[ARCHITECTURE.md](ARCHITECTURE.md) has the details.
+
+## Security design
+
+### Threat model
+
+The tool sees every host you talk to and parses traffic other people control.
+It treats these as hostile:
+
+- Packets on the wire. Protocol dissectors have a long CVE history, so they
+  never run as root.
+- Web pages in your browser. Browsers don't apply CORS to WebSockets, so any
+  site could try to open the loopback feed.
+- Local processes. Any process on the machine can connect to loopback.
+- Your LAN, if you turn on remote viewing.
+
+### Privileges under sudo
+
+| Process | Runs as | Does |
+| --- | --- | --- |
+| broker | root | starts the capturer, polls `/usr/sbin/lsof` |
+| `dumpcap` | root | writes raw pcap, parses nothing |
+| `tshark -r /dev/stdin` | you | all protocol dissection |
+| server | you | flow tracker, WebSocket and HTTP servers |
+
+With the tcpdump backend, `tcpdump -Z <you>` opens the device as root and drops
+to your user before it parses anything.
+
+- The pcap stream goes over a Unix socket in a fresh root-owned `0700`
+  directory, so your processes can't redirect root's connection. Each
+  connection must open with a per-boot nonce.
+- The privilege drop fails closed: if `setgid`, `setgroups` or `setuid`
+  fails, or the process is still uid 0 or still has supplementary groups, the
+  server exits.
+- After the drop the broker treats the server as untrusted. It accepts `init`
+  once, takes the `-Z` user from its own `SUDO_USER`, and only switches to
+  interfaces that exist.
+- The broker never looks binaries up in `PATH`. The capturer's absolute path
+  is resolved once before the drop and reused on every restart, and the broker
+  loads no third-party packages. If that binary or a directory above it could
+  be replaced by a non-root account, it logs a `[security]` warning and the
+  browser shows a notice.
+
+The [Docker image](#run-with-docker-linux) has no root process and no broker.
+Everything in it runs as uid 1000, and only `dumpcap` can use the two network
+capabilities the container is started with.
+
+### Network exposure
+
+- Both servers bind `127.0.0.1`. The WebSocket accepts only localhost browser
+  origins, so a website you visit can't read the feed.
+- `NETPORT_BIND=0.0.0.0` opens the dashboard to your LAN and requires a
+  per-boot token on every WebSocket connection.
+- At most 16 WebSocket clients. Inbound frames are capped at 4 KB and must
+  match one of three message shapes (export, interface switch, traceroute),
+  each rate-limited.
+- The static server only serves files indexed from `dist/` at startup. Any
+  other path, `..` included, gets `index.html`. Responses forbid framing
+  (`X-Frame-Options: DENY`, `frame-ancestors 'none'`).
+
+### What leaves the machine
+
+- One geolocation lookup of your public IP per session over HTTPS (`ipapi.co`,
+  falling back to `api.ipify.org` plus the local GeoIP database). Set
+  `NETPORT_HOME_LAT` and `NETPORT_HOME_LNG` to skip it.
+- Reverse DNS lookups for remote IPs, at most 32 at a time.
+- Traceroute probes, only when you click Traceroute on a flight card.
+- Map tiles from CARTO, and Esri imagery for the Satellite theme, requested by
+  the browser.
+
+Session logs stay in memory unless you set `NETPORT_SESSION_LOG=<dir>`.
+Accepted risks are listed in [SECURITY.md](SECURITY.md).
+
+## Notable engineering
+
+- RTT-bounded pin check. On the tshark backend, the TCP handshake time caps
+  how far a server can be: about 100 km per millisecond of round trip, plus a
+  margin. A GeoIP pin beyond that is drawn dashed with "est." and the card
+  says the location is unverified.
+- CDN airport codes. CDNs name servers after airports (`fra60.cloudfront.net`,
+  `sof2.fbcdn.net`). If the SNI or reverse-DNS name carries one of about 55
+  codes and it fits the RTT bound, the pin moves to that airport.
+- Process attribution. With Wireshark 5 on macOS each packet carries its
+  process (`--process-info`). Elsewhere `lsof` is polled every 2 s, every 1 s
+  for a few seconds after an unattributed flow appears, and closed sockets are
+  remembered for 3 s so short connections still get a name.
+- Bounded memory under floods. At most 4,000 flows; when full, the most idle
+  flow is evicted, with a per-tick budget that gives outbound flows four times
+  the share of inbound ones, since inbound source addresses can be spoofed.
+  tshark resets its dissector state every 500,000 packets.
+- Backpressure for slow clients. A WebSocket client more than 1 MB behind
+  skips messages and gets a fresh snapshot once it catches up; past 8 MB it is
+  disconnected.
+
+## Design decisions
+
+- Wireshark 5 prints booleans in `-T fields` output as `True`/`False`; older
+  versions printed `1`/`0`. The parser checked for `1`, so on Wireshark 5 no
+  flow ever closed on FIN or RST. The parser now accepts both, and a CI test
+  runs the real tshark against the production field list.
+- Brokered capture died within seconds on Wireshark 5. `tshark -i -` hands
+  stdin to its own dumpcap, which counted the process-info blocks as packets,
+  and tshark stopped at the first pause in the stream. The decoder now runs
+  `cat | tshark -r /dev/stdin` ([ADR 0002](docs/adr/0002-tshark-reads-a-pipe.md)).
+- The first pin check moved an impossible pin to the farthest possible point
+  toward GeoIP's guess. That put Netflix in Greenland, because a round-trip
+  time bounds distance, not direction. Impossible pins now stay where GeoIP
+  put them and are flagged ([design](docs/design/0002-pin-placement.md)).
+- Reverse DNS used to merge flows by host name and could mark a flow as DoH.
+  A PTR record is set by whoever owns the IP, so the remote party controls it.
+  It is now only a display label: it never merges flights, and SNI replaces it.
+
+Design notes are in [docs/design/](docs/design/) and decision records in
+[docs/adr/](docs/adr/).
+
+## Features
+
+- 2D map (MapLibre) and 3D globe (three.js), eight themes. Night shows the
+  globe's city lights.
+- Departures and Arrivals boards, a Log tab with every connection, and a
+  flight card with host, process, bytes, the pin check and on-demand
+  traceroute (macOS and Linux).
+- Security flags: a "no DNS seen" badge for connections to an IP that no DNS
+  answer mentioned, and dashed "est." pins the round-trip time rules out.
+  Flagged flights show as SECURITY CHECK rows on the board and are marked on
+  the map and in session stats.
+- Grouped view: one arc per destination country instead of a plane per
+  connection.
+- Filters for protocol family, LAN, IPv6, DNS traffic, direction and country,
+  plus search.
+- Session stats with running totals and a country summary, collapsed to one
+  line by default. "Where it goes" ranks the companies receiving your traffic
+  (needs `NETPORT_MMDB_ASN`).
+- A keyboard shortcut sheet (`?`), screen-reader support and
+  `prefers-reduced-motion`.
+- Session log and diagnostics export, and replay of recorded sessions
+  (`npm run replay -- session.ndjson`, with `--speed` and `--loop`).
+
+## Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| `F` | Filters |
+| `L` | Legend |
+| `G` | Switch between 2D and 3D |
+| `A` | Group by country |
+| `[` / `]` | Previous / next flight |
+| `Esc` | Close the open panel, or clear the selection |
+| `?` | Keyboard shortcuts |
+
+## Configuration
+
+Environment variables. Under sudo, put them after `sudo`:
+`sudo NETPORT_BIND=0.0.0.0 npm run serve`. With Docker, pass them with `-e`.
+
+| Variable | Effect |
+| --- | --- |
+| `NETPORT_BIND` | Bind address (default `127.0.0.1`). Anything other than loopback turns on token auth and prints a tokenized URL. |
+| `NETPORT_HOME_LAT`, `NETPORT_HOME_LNG`, `NETPORT_HOME_LABEL` | Home location; skips the public-IP lookup. |
+| `NETPORT_MMDB_CITY`, `NETPORT_MMDB_ASN` | Paths to MaxMind GeoLite2 City and ASN databases. |
+| `NETPORT_IFACE` | Capture interface (default: the default route's). |
+| `NETPORT_BACKEND` | Force `tshark` or `tcpdump`. |
+| `NETPORT_SESSION_LOG` | Directory to write the session log to on shutdown. |
+| `NETPORT_NO_PRIVDROP` | Under sudo, keep one root process instead of the broker. |
+
+## Limitations
+
+- Under sudo, `npm`, `tsx` and every module the server imports run as root
+  until the privilege drop. Use the no-sudo setup if that matters to you.
+- If you see `[security] Root runs …, which a non-root user could replace`,
+  the capturer root runs (usually Homebrew's, under `/opt/homebrew`) sits in a
+  directory your account can write to. Anything running as you could swap it
+  and get root on your next sudo start. Capture continues.
+- Process names per packet only work on macOS with Wireshark 5. Elsewhere
+  they come from polling `lsof`: connections that close between polls can stay
+  unnamed, and UDP port reuse can mislabel a flow.
+- The pin check covers TCP on the tshark backend only. Transparent proxies and
+  satellite or cellular accelerators answer the handshake locally, which can
+  make a correct pin look impossible.
+- The Docker image works on Linux hosts only and shows no process names
+  (see [Run with Docker](#run-with-docker-linux)).
+- Windows is untested; inline capture only, and no process names (there is no
+  `lsof`). The `start`, `serve` and `dev:demo` scripts set environment
+  variables in POSIX syntax, so they don't run in cmd or PowerShell as written.
+
+The full list of accepted risks is in [SECURITY.md](SECURITY.md).
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| "No capture backend available" | Install Wireshark. |
+| "Port 8090 is already in use" (or 8080) | `lsof -ti tcp:8090 \| xargs kill` |
+| "No capture permission" banner | Set up capture access (see Quick start) or run with sudo. |
+| Server exits: "privilege drop failed" | Run `sudo` from your normal account, or set `NETPORT_NO_PRIVDROP=1` (one root process). |
+| "dist/ is owned by root" | `sudo chown -R "$USER" dist` |
+| `sudo: npm: command not found` (nvm, fnm) | `sudo "$(command -v npm)" run serve` |
+| `[security] Root runs …` warning | See [Limitations](#limitations) and [SECURITY.md](SECURITY.md). |
+| Not sure capture permissions are right | `tshark -D` should list interfaces without sudo. |
+
+## Roadmap
+
+Planned:
+
+- pcap replay from a committed capture file, with an end-to-end test.
+- Capture health stats in the UI.
+- A hosted demo page.
+
+Not planned: blocking or altering traffic, Windows support.
+
+## Development and testing
+
+```bash
+npm run server            # capture server, WebSocket on :8090
+npm run dev               # Vite on :5173, in a second terminal
+npm run check             # tsc (app + server), eslint, vitest
+npm run test:e2e          # Playwright smoke test in demo mode
+```
+
+[ARCHITECTURE.md](ARCHITECTURE.md) covers the data flow and modules, and
+[TESTING.md](TESTING.md) the CI jobs and live verification steps.
+
+## Screenshots
 
 | 2D map | 3D globe |
 | --- | --- |
@@ -22,228 +367,11 @@ To look around without Wireshark or root: `npm install && npm run dev:demo`
 | --- | --- |
 | ![Flight card with the location check: the round-trip time rules out GeoIP's San Francisco, so the pin is drawn dashed as an estimate](docs/screenshot-flight-card.png) | ![Filter drawer](docs/screenshot-filters.png) |
 
-| Grouped view, Night theme | Log tab and country summary |
+| Grouped view, Night theme | Log tab and session stats |
 | --- | --- |
-| ![Grouped view: one arc per destination country on the Night globe](docs/screenshot-grouped-night.png) | ![Log tab with full connection detail and the US country summary](docs/screenshot-log-country.png) |
+| ![Grouped view: one arc per destination country on the Night globe](docs/screenshot-grouped-night.png) | ![Log tab with full connection detail and the session stats expanded to show the flags](docs/screenshot-log-country.png) |
 
-## Features
-
-- 2D map (MapLibre) and 3D globe (three.js) views, eight themes. Night shows the globe's city lights.
-- Grouped view: one arc per destination country instead of a plane per connection.
-- Departures/Arrivals boards, a Log tab with every connection, and a session panel with running totals and a country summary.
-- Filters for protocol family, LAN, IPv6, DNS traffic, direction and country, plus search.
-- Per-process attribution. With Wireshark 5 on macOS each packet carries its process (`--process-info`); otherwise `lsof` is polled.
-- SNI, HTTP host and reverse-DNS names, GeoIP placement, and optional MaxMind ASN and city data.
-- Pin check: the TCP handshake time rules out impossible GeoIP pins, and CDN airport codes in server names (`fra60`, `sof2`) move the pin to the right city.
-- "No DNS seen" badge for outbound connections to an IP that no DNS answer mentioned and that sent no host name.
-- On-demand traceroute from the flight card (macOS and Linux).
-- Root only for capture: a privilege-separated broker, with tcpdump as a fallback backend.
-- Session log and diagnostics export, replay of recorded sessions, and a demo mode.
-- Keyboard and screen-reader support, and `prefers-reduced-motion`.
-
-## Tech stack
-
-| Part | Built with |
-| --- | --- |
-| Capture | Wireshark 5 (`tshark`, `dumpcap`) or 4.x, `tcpdump` fallback, `lsof`, `traceroute` |
-| Server | Node.js 22+ and TypeScript 6 run with tsx, `ws`, `lru-cache`, `geoip-lite`, `maxmind` |
-| Frontend | React 19, Vite 8, Zustand 5, MapLibre GL 6, three.js 0.187 with react-globe.gl, Tailwind CSS 4, Radix UI, lucide-react |
-| Tests and CI | Vitest 5 with happy-dom and Testing Library, Playwright, ESLint 10, GitHub Actions, CodeQL, Dependabot |
-
-## Security design
-
-### Threat model
-
-The tool sees every host you talk to and parses traffic other people control.
-It treats three things as hostile:
-
-- Packets on the wire. Protocol dissectors have a long CVE history, so they never
-  run as root.
-- Local processes and web pages. Any local process can open the loopback
-  WebSocket, and a website in your browser can try to as well (browsers don't
-  apply CORS to WebSockets).
-- Your LAN, if you turn on remote viewing.
-
-### Privilege separation
-
-`sudo npm run serve` forks a root broker, then drops the main process to your
-user (`SUDO_UID`/`SUDO_GID`):
-
-| Process | Runs as | Does |
-| --- | --- | --- |
-| broker | root | opens the capture device, polls `lsof` |
-| `dumpcap` | root | writes raw pcap, parses nothing |
-| `tshark -r /dev/stdin` | you | all protocol dissection |
-| server | you | WebSocket and HTTP servers, flow tracker |
-
-With the tcpdump backend, `tcpdump -Z <you>` opens the device as root and drops
-to your user before it parses anything.
-
-![Data flow: the root broker captures raw packets and lsof data, streams pcap over a nonce-gated Unix socket to the unprivileged server, which dissects, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
-
-- The pcap stream goes over a Unix socket in a fresh root-owned `0700`
-  directory, so your processes can't redirect root's connection, and each
-  connection must open with a per-boot nonce, so other local processes can't
-  inject traffic.
-- Once the parent has dropped privileges, the broker treats its messages as
-  untrusted: `init` is accepted once, the `-Z` user comes from the broker's own
-  `SUDO_USER`, and an interface switch must name an interface that exists.
-- The drop fails closed: if `setgid`, `setgroups` or `setuid` fails, or the
-  process is still uid 0 or still has supplementary groups, the server exits.
-- Without sudo (ChmodBPF on macOS, `setcap` on Linux) everything runs in one
-  unprivileged process.
-
-### Network exposure
-
-- Both servers bind `127.0.0.1`. The WebSocket accepts only localhost browser
-  origins, so a website you visit can't read the feed.
-- `NETPORT_BIND=0.0.0.0` opens the dashboard to your LAN and requires a per-boot
-  token on every WebSocket connection.
-- At most 16 WebSocket clients connect at once. Inbound frames are capped at
-  4 KB and must match one of three message shapes (export, interface switch,
-  traceroute). Traceroute is limited to one per 2 s per connection; exports and
-  interface switches share one 2 s limit across all connections, and an invalid
-  switch doesn't use it up.
-- The static server answers 404 for any path outside `dist/`.
-
-### What leaves the machine
-
-- One geolocation lookup of your public IP per session over HTTPS (`ipapi.co`,
-  falling back to `api.ipify.org` with the local GeoIP database). Set
-  `NETPORT_HOME_LAT`/`NETPORT_HOME_LNG` to skip it.
-- Reverse DNS lookups for remote IPs (the name can place a CDN server at its airport).
-- Traceroute probes, only when you click Traceroute on a flight card.
-- Map tiles from CARTO, and Esri imagery for the Satellite theme.
-
-Session logs stay in memory unless you set `NETPORT_SESSION_LOG=<dir>`.
-
-CI runs type checks, ESLint and the unit tests on every push and PR, plus a
-headless-browser smoke test of the UI, CodeQL code scanning, and a gate on any
-high or critical advisory in a runtime dependency. Dependabot opens weekly,
-grouped update PRs.
-
-## Quick start
-
-You need Node 22 or newer, and Wireshark for tshark and dumpcap
-(`brew install --cask wireshark` or `brew install wireshark`, or
-`apt install tshark`). Wireshark 5.0 is recommended. 4.x works too. Without
-Wireshark, tcpdump gives port-based protocol guessing instead of SNI and
-hostnames. The startup log prints the tshark version it found.
-
-```bash
-npm install
-npm run build             # as your user, so dist/ is never root-owned
-sudo npm run serve        # http://localhost:8080
-```
-
-To run without sudo, give your user capture access (Wireshark's ChmodBPF helper
-on macOS; `setcap cap_net_raw,cap_net_admin=eip` on `dumpcap` and `tcpdump` on
-Linux) and run `npm start`. On Windows, install Wireshark with Npcap and run
-`npm start` from an Administrator terminal.
-
-Other modes:
-
-```bash
-npm run dev:demo                    # simulated flights, no capture
-npm run replay -- session.ndjson    # replay a recorded session (--speed, --loop)
-```
-
-For development, run `npm run server` (capture on `:8090`) and `npm run dev`
-(Vite on `:5173`) in two terminals.
-
-## Configuration
-
-Environment variables, passed through sudo (`sudo NETPORT_BIND=0.0.0.0 npm run serve`):
-
-| Variable | Effect |
-| --- | --- |
-| `NETPORT_BIND` | Bind address. Anything but loopback turns on token auth and prints a tokenized URL. |
-| `NETPORT_HOME_LAT`, `NETPORT_HOME_LNG`, `NETPORT_HOME_LABEL` | Set the home location and skip the lookup. |
-| `NETPORT_MMDB_CITY`, `NETPORT_MMDB_ASN` | MaxMind GeoLite2 databases for city-level destinations and ASN data. |
-| `NETPORT_IFACE` | Capture interface (default: the default route's). |
-| `NETPORT_BACKEND` | Force `tshark` or `tcpdump`. |
-| `NETPORT_SESSION_LOG` | Write the session log to this directory on shutdown. |
-| `NETPORT_NO_PRIVDROP` | Keep a single root process. |
-
-## Using it
-
-Click a plane or a row on the Departures/Arrivals board to open its flight card;
-`[` and `]` step through flights and `Esc` closes panels or clears the selection.
-`F` opens filters, `L` the legend, and `G` switches between 2D and 3D. `A`
-switches to the grouped view: one arc per destination country instead of a
-plane per connection. The board's Log tab lists every connection with its IP,
-port, protocol, org, app, bytes and duration. The session panel keeps running
-totals for the whole session, and its "Where it goes" list ranks the companies
-receiving your traffic (it needs `NETPORT_MMDB_ASN`). Click a destination dot to
-turn the panel into that country's summary. The toolbar also has eight themes
-(Night shows the globe's city lights) and log/diagnostics export. The boards
-work with the keyboard and screen readers, and `prefers-reduced-motion` is
-honored.
-
-GeoIP is often wrong for CDN and cloud servers, so on the tshark backend the
-radar checks each TCP pin against the handshake's round-trip time (about 100 km
-per ms at most). A pin that is too far stays where GeoIP put it, drawn dashed
-with an "est." label, and its card says the location is unverified. If the
-server's reverse-DNS name carries an airport code (`fra60.cloudfront.net`,
-`sof2.fbcdn.net`) that fits the round-trip time, the pin moves to that airport.
-The card also flags connections to an address that never appeared in a DNS
-answer, and its Traceroute button shows the hops to that server (macOS and
-Linux).
-
-## Troubleshooting
-
-| Symptom | Fix |
-| --- | --- |
-| "No capture backend available" | Install Wireshark. |
-| "Port 8090 is already in use" | `lsof -ti tcp:8090 \| xargs kill` |
-| "No capture permission" banner | Run with sudo, or set up ChmodBPF / `setcap`. |
-| Server exits: "privilege drop failed" | Run `sudo` from your normal account, or set `NETPORT_NO_PRIVDROP=1`. |
-| "dist/ is owned by root" | `sudo chown -R "$USER" dist` |
-| `sudo: npm: command not found` (nvm, fnm) | `sudo "$(command -v npm)" run serve` |
-| Not sure capture permissions are right | `tshark -D` should list interfaces without sudo |
-
-## Known limitations
-
-- On macOS with Wireshark 5, each packet carries its process (`--process-info`),
-  so even very short connections are attributed. Otherwise process names come
-  from polling `lsof` by local port: connections that close before a poll stay
-  unattributed, and UDP port reuse can mislabel a flow. Per-packet attribution
-  on Linux and Windows hasn't been tested yet, so it stays off there.
-- IPv4 and IPv6 flows to the same server merge only once a hostname is known.
-- The location check only covers TCP on the tshark backend. Transparent proxies
-  and satellite or cellular accelerators answer the handshake locally, which can
-  make a correct pin look impossible.
-- On a shared machine, other local accounts can also connect to the loopback
-  WebSocket and read the feed. The origin check stops websites, not local users.
-  A local process can also take all 16 WebSocket slots and lock the browser out.
-- Under sudo, `dumpcap`/`tcpdump` are resolved from your `PATH` and run as root.
-  The resolved paths are printed at startup; make sure they aren't writable by
-  other users.
-- With `NETPORT_BIND` set to a LAN address, the page and the feed are plain
-  HTTP/WebSocket and the token travels in the URL. Use it on networks you trust,
-  or put a TLS proxy in front.
-- Under sudo, the broker hides other login users' sockets from its `lsof`
-  table. On macOS with Wireshark 5 the packets themselves carry process names,
-  so on a shared Mac other users' process names can still reach the feed.
-- At most 4,000 flows are tracked at once, so memory stays bounded. When the
-  table is full, a new flow evicts the most idle one (a limited number per tick,
-  with a notice). Outbound flows get four times the budget of inbound ones: they
-  are usually this machine's own traffic, while a LAN host could spoof inbound.
-  A sustained flood replaces real flights with flood flights instead of hiding
-  new connections.
-- tshark parses untrusted traffic as your user, without a sandbox. A dissector
-  bug can't reach root, but it does run with your account's rights.
-
-## Development
-
-```bash
-npm run check             # tsc (app + server), eslint, vitest
-```
-
-[ARCHITECTURE.md](ARCHITECTURE.md) covers the data flow and modules,
-[TESTING.md](TESTING.md) the live verification steps.
-
-## Credits
+## Credits and licence
 
 Basemaps © [CARTO](https://carto.com/attributions), map data ©
 [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors. This
@@ -251,5 +379,7 @@ product includes GeoLite2 data created by MaxMind, via
 [geoip-lite](https://github.com/geoip-lite/node-geoip). Globe textures from
 [three-globe](https://github.com/vasturiano/three-globe) (NASA imagery), country
 shapes from [Natural Earth](https://www.naturalearthdata.com/).
+
+Built with AI pair-programming (Claude Code). The security model, design decisions, review and live testing are mine.
 
 MIT licensed. See [LICENSE](LICENSE).

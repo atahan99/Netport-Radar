@@ -33,9 +33,10 @@ import {
   canonicalHost,
 } from './net-utils';
 
-// DoH can't be seen by DPI (the DNS lives inside TLS, so frame.protocols shows
-// only tls/http2 → detected as HTTPS). When the SNI/hostname is a known public
-// resolver, reclassify to DoH (→ drone, DNS family). List-based, not DPI.
+// DoH can't be seen by DPI: the DNS lives inside TLS, so frame.protocols shows
+// only tls/http2 and the flow is detected as HTTPS. When the SNI/hostname is a
+// known public resolver, reclassify it to DoH, which draws a drone in the DNS
+// family. The match is by name list, not by dissection.
 const DOH_HOSTS = new Set([
   'dns.google',
   'cloudflare-dns.com',

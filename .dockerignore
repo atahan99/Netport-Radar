@@ -1,0 +1,27 @@
+# Keep the build context to what `npm run build` and the server need.
+.git
+.github
+.claude
+.vscode
+.idea
+.impeccable
+.superpowers
+node_modules
+dist
+dist-ssr
+dist.root-backup
+coverage
+test-results
+playwright-report
+plans
+docs
+tests
+e2e
+*.md
+*.ndjson
+*.log
+*.local
+.DS_Store
+Dockerfile
+.dockerignore
+docker/smoke.mjs

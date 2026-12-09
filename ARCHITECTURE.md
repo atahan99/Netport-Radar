@@ -1,10 +1,10 @@
 # Netport-Radar architecture
 
 Netport-Radar is a read-only local network monitor: every connection is drawn as
-a flight on a great-circle arc. The capture path never injects, blocks or
-modifies traffic. The security model and threat model are in the
-[README](README.md#security-design); this document covers how
-the pieces fit together.
+a flight on a great-circle arc. Capture only reads; the server's own outbound
+traffic is listed in the [README](README.md#what-leaves-the-machine). The
+threat model is in the [README](README.md#security-design) and the accepted
+risks in [SECURITY.md](SECURITY.md).
 
 ![Data flow: the root broker captures raw packets and lsof data, streams pcap over a nonce-gated Unix socket to the unprivileged server, which dissects, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
 
@@ -17,6 +17,7 @@ the pieces fit together.
 - [Frontend](#frontend-src)
 - [Process attribution](#process-attribution)
 - [IPv4/IPv6 merging](#ipv4ipv6-merging)
+- [Reverse DNS](#reverse-dns)
 - [Pin check and traceroute](#pin-check-and-traceroute)
 - [Replay and diagnostics](#replay-and-diagnostics)
 - [Conventions](#conventions)
@@ -26,7 +27,7 @@ the pieces fit together.
 ```
  root                          your user                         browser
 ┌──────────────────────┐      ┌──────────────────────────┐      ┌───────────────────────────┐
-│ priv-broker.ts       │ pcap │ tshark -r    (dissect)   │      │ live.ts / live-state.ts   │
+│ priv-broker.ts       │ pcap*│ tshark -r    (dissect)   │      │ live.ts / live-state.ts   │
 │  dumpcap -w -        │─────►│   │ one line per packet  │      │  init snapshot + patches  │
 │  (or tcpdump -Z)     │ unix │   ▼                      │  WS  │  animates arcProgress     │
 │                      │ sock │ FlowTracker              │:8090 │   │                       │
@@ -38,13 +39,16 @@ the pieces fit together.
                               └──────────────────────────┘      └───────────────────────────┘
 ```
 
+\* The socket carries pcap (pcapng when process info is on) on the tshark
+backend, and tcpdump's text output on the tcpdump backend.
+
 Without sudo there is no broker: `tshark` (or `tcpdump`) captures and dissects in
 one process and `lsof` runs inline.
 
 ## Ownership split
 
-- The server owns the facts: flow phase (`taxi → cruise → hold → descent →
-  landed`), byte counters, process attribution, hostname and SNI.
+- The server owns the facts: flow phase (`taxi`, `cruise`, `hold`, `descent`,
+  `landed`), byte counters, process attribution, hostname and SNI.
 - The client owns animation. `arcProgress`, the position along the arc, is
   computed every frame from the phase and the time spent in it. The server never
   sends positions.
@@ -52,15 +56,18 @@ one process and `lsof` runs inline.
   list from it on every (re)connect. After that, changes arrive as patch events
   (`updated` with only the changed fields), batched every 100 ms.
 
+[ADR 0003](docs/adr/0003-server-facts-client-animation.md) records why.
+
 ## Server (`server/`)
 
 | File | Role |
 | --- | --- |
 | `index.ts` | Entry point: preflight, inline vs brokered capture, control messages, shutdown |
 | `config.ts` | Ports, bind host, token, timing constants |
-| `capture.ts` | Backend detection, raw capture and decoder processes, line parsers, GeoIP, reverse-DNS cache |
+| `capture.ts` | Backend detection, inline capture, the decoder for the broker's stream, line parsers, GeoIP, reverse-DNS cache |
+| `capture-raw.ts` | What the root broker loads: spawns `dumpcap`/`tcpdump` by absolute path, `binaryTrust` ownership check. Node built-ins and project files only |
 | `capture-supervisor.ts` | Keeps one capture process alive: restart once, declare dead after a second death within 30 s and retry every 30 s, stop on permission errors |
-| `priv-broker.ts` | Root broker: raw capture, `lsof`, pcap stream to the parent |
+| `priv-broker.ts` | Root broker: raw capture, `lsof`, capture stream to the parent |
 | `pcap-socket.ts` | Parent side of the pcap stream: Unix socket listener with the nonce check |
 | `broker-protocol.ts` | Checks the broker applies to messages from the parent |
 | `privdrop.ts` | Drop target from `SUDO_UID`/`SUDO_GID`, `setgid`/`setgroups`/`setuid`, fail-closed checks (uid, supplementary groups) |
@@ -70,7 +77,7 @@ one process and `lsof` runs inline.
 | `geo-check.ts` | Checks a GeoIP pin against the handshake round-trip time |
 | `airports.ts` | Airport and CDN city codes, read from server names |
 | `traceroute.ts` | On-demand `traceroute` to one flight's IP, one run at a time |
-| `process-names.ts` | `lsof -i -nP +c0 -FpcuPn` polling, `proto:port` to process and PID |
+| `process-names.ts` | `lsof -i -nP +c0 -FpcuPn` polling (`/usr/sbin/lsof` when present), `proto:port` to process and PID |
 | `ws.ts` | WsHub: batching, init and error replay, origin/token gate, 16-client cap, inbound validation |
 | `static.ts` | Static file server for `dist/`, confined to that directory |
 | `logger.ts` | In-memory NDJSON session log (capped at 200k lines) |
@@ -95,22 +102,28 @@ it is still root:
    socket inside it. The listening descriptor keeps accepting after the drop,
    and no user process can replace the socket path that root later connects
    to. The broker removes the directory when it exits.
-2. Forks the broker and sends it `init` (backend, interface, socket path, a
-   random nonce).
+2. Resolves the capturer (`dumpcap` next to `tshark`, or `tcpdump`) to an
+   absolute path, forks the broker and sends it `init` (backend, interface,
+   socket path, a random nonce, that path).
 3. Drops to `SUDO_UID`/`SUDO_GID` and exits if that fails or leaves it at uid 0
    or with supplementary groups.
+
+The broker sets its own `PATH` to `/usr/sbin:/usr/bin:/sbin:/bin`, checks
+that the capturer path is absolute and names the backend's binary, and spawns
+that same path on every restart. `binaryTrust` stats the binary and every
+directory above it (also behind symlinks). If one is not root-owned or is
+group or world writable, the broker logs `[security]` lines and sends a
+`notice` that the client shows as a standing warning; capture continues. Its
+imports are limited to Node built-ins and project files, and
+`tests/capture-raw.test.ts` keeps third-party packages out.
 
 For each capture instance the broker starts `dumpcap -w -` (or `tcpdump -Z
 <user>`), connects to the socket, writes the nonce line and pipes the capture
 output after it. The parent checks the nonce and feeds the stream through
-`cat` into `tshark -r /dev/stdin`, running as the user. `-r` reads the pipe
-directly. With `-i -`, tshark hands the stream to its own dumpcap, which counts
-Wireshark 5's process-info blocks as packets, and tshark stops at the first pause
-in the stream. `cat` is there because `-r` refuses Node's stdin (a socketpair) and
-needs a real pipe. The decoder runs in its own process group, so stopping it also
-stops `cat`. macOS libpcap can't read pcap from a pipe, so the tcpdump
-backend uses `-Z` to drop privileges inside tcpdump instead, and its text output
-is parsed directly.
+`cat` into `tshark -r /dev/stdin`, running as the user. The tcpdump backend
+uses `-Z` to drop privileges inside tcpdump instead, and its text output is
+parsed directly. [ADR 0002](docs/adr/0002-tshark-reads-a-pipe.md) explains
+both choices.
 
 After the drop, the broker treats the parent as untrusted: `init` is accepted
 once, the `-Z` user comes from the broker's own environment, and every interface
@@ -126,24 +139,35 @@ which opens a new socket connection, and the parent swaps decoders.
 
 ## Frontend (`src/`)
 
-**Stores (Zustand).** `flights` (list, selection, homes), `filters` (protocol
-families, LAN/IPv6, DNS density, direction, search, country isolation, grouped
-view (`aggregate`), view and theme, persisted to sessionStorage), `backend`, `connection`, `toasts` and
-`diagnostics`.
+### Stores (Zustand)
 
-**Live client.** `lib/live-state.ts` holds the flight list and applies server
+`flights` (list, selection, homes), `filters` (protocol families, LAN/IPv6,
+DNS density, direction, search, country isolation, grouped view
+(`aggregate`), view and theme, persisted to sessionStorage), `backend`,
+`connection`, `toasts`, `diagnostics` and `traceroute` (hop lists per
+flight).
+
+### Live client
+
+`lib/live-state.ts` holds the flight list and applies server
 messages, validating each one first (`parseServerMessage`, `isFlight`, patches
 limited to existing fields). `lib/live.ts` owns the socket, the reconnect logic
 (each handler checks that it still owns the current socket) and the rAF loop that
-animates progress and pushes to the store at 10 Hz. On reconnect, flights
+animates progress every frame. It pushes to the store at most at 10 Hz, and
+only after the server sent something. Landed flights are pruned and retired
+on a 2 s timer instead, because a hidden tab stops `requestAnimationFrame`
+while the socket keeps delivering. On reconnect, flights
 missing from the new `init` snapshot are retired into the session totals.
 
-**Render queue** (`lib/render-queue.ts`). At most 150 flights plus 20 DNS drones.
+### Render queue
+
+`lib/render-queue.ts` keeps at most 150 flights plus 20 DNS drones.
 When full, landed flights go first, then hold, then taxi; cruise and descent
 are never dropped. Components subscribe only to the filter fields that affect
 the queue, and the memo compares them by value.
 
-**Views.**
+### Views
+
 - Shared position math: `lib/flight-pos.ts` (`flightWorldPos`) is the one
   place that computes where a plane is (LAN pinning, lifecycle pose, arc
   altitude). The 2D markers, 3D meshes, 3D hit-testing, flight card and leader
@@ -159,17 +183,26 @@ the queue, and the memo compares them by value.
   materials of every plane it removes, so the shared ones have a no-op
   `dispose`. On unmount it releases the WebGL context.
 
-**Theming** (`lib/themes.ts`, eight themes). The 2D map recolors the CARTO
+### Theming
+
+`lib/themes.ts` has eight themes. The 2D map recolors the CARTO
 dark-matter style per layer type, or switches to Positron or Esri imagery. The
 globe uses the same palette: a fragment shader in `lib/globe-material.ts` maps the
 earth texture's luminance bands to the theme's land and water colors.
 
-**Demo mode.** `VITE_DEMO=1` swaps the live client for `lib/demo.ts`, which
+### Demo mode
+
+`VITE_DEMO=1` swaps the live client for `lib/demo.ts`, which
 simulates flights to fixed, plausible locations per host.
 
-**Accessibility.** `SceneAnnouncer` provides an off-screen description and a
-live region for the selected flight; the boards are listboxes; `[` and `]` step
-through flights; `prefers-reduced-motion` turns off orbits and flares.
+### Keyboard and accessibility
+
+`lib/shortcuts.ts` handles the global keys. `F`, `L`, `G` and `A` are
+ignored while typing, with a modifier held, and on key repeat; `[` and `]` are
+ignored while typing. None of them fire inside an open select or a modal
+dialog. `Esc` always works. `SceneAnnouncer` provides an off-screen description and a live region
+for the selected flight; the boards are listboxes; `prefers-reduced-motion`
+turns off orbits and flares.
 
 ## Process attribution
 
@@ -190,7 +223,7 @@ attribution emits `updated`, and both views recolor the plane.
 
 ## IPv4/IPv6 merging
 
-Once a hostname is known (SNI or reverse DNS), the flow key becomes
+Once a packet names the host (TLS SNI, HTTP Host or a DNS query name), the flow key becomes
 `localIp>host:hostname:port:proto`, so IPv4 and IPv6 flows to the same host become
 one flight. Late resolution re-keys the flow and absorbs the duplicate, adding
 up the byte counters. The same happens when a second connection to the same
@@ -201,6 +234,15 @@ port for a connection that names a different host, the old pointer is dropped
 and the new connection gets its own flight. Hostless IPv6 flows merge
 within their `/64`. Until a
 hostname resolves, a v4 and v6 pair shows as two flights.
+
+## Reverse DNS
+
+Each new non-LAN flow gets one PTR lookup (at most 32 in flight, answers
+cached 30 minutes). The answer is a display label only: it fills `hostname`
+when nothing better is known, but it never re-keys or merges a flow and never
+marks it DoH, because whoever owns the IP sets its PTR record. A later SNI or
+HTTP Host replaces it. The PTR name is kept on the flow (`ptrName`) for the
+airport-code step of the pin check.
 
 ## Pin check and traceroute
 
@@ -215,7 +257,9 @@ when the SNI arrives or the PTR lookup resolves. If the home location isn't
 known yet (right after startup), the check waits for a later round-trip time.
 
 `noDns` marks an outbound flow whose IP never appeared in a DNS answer and that
-shows no SNI or HTTP host within 5 s. DNS answers are remembered for 24 h, up
+shows no SNI or HTTP host within 5 s. Only answers in inbound packets from
+port 53 count (mDNS and LLMNR answers can come from anyone on the LAN), after
+loopback and multicast traffic is dropped. They are remembered for 24 h, up
 to 5,000 addresses. The badge is off for the first 2 minutes after
 startup, while the tracker has not yet seen enough DNS traffic.
 
@@ -235,8 +279,10 @@ JSON.
 
 ## Conventions
 
-- `npm run check` (both tsconfigs, ESLint, vitest) is the gate, enforced in CI
-  together with a runtime-dependency `npm audit`.
+- `npm run check` (both tsconfigs, ESLint, vitest) is the gate. CI runs it on
+  Linux with Node 24 and Node 22 and on macOS with Node 24, plus `npm run build`, a
+  runtime-dependency `npm audit` and the Playwright smoke test (see
+  [TESTING.md](TESTING.md)).
 - TypeScript is strict everywhere. `src/types.ts` is the protocol definition
   shared by server and client.
 - Frontend imports use the `@/` alias; the server imports `../src/` relatively.

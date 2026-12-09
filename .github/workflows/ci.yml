@@ -95,3 +95,52 @@ jobs:
           name: playwright-traces
           path: test-results/
           retention-days: 7
+
+  # Not a required check. Builds the Linux image (nothing is pushed), starts it
+  # with the flags the README documents and checks a real capture: the runner is
+  # the Linux host, so a request it makes must show up as a flight.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: netport-radar:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Refuses to start without the capabilities
+        run: |
+          if docker run --rm --network host --cap-drop ALL netport-radar:ci 2> err.txt; then
+            echo "started without NET_RAW and NET_ADMIN"; exit 1
+          fi
+          cat err.txt
+          grep -q NET_RAW err.txt
+      - name: Start with the documented flags
+        run: |
+          docker run -d --name radar --init --network host \
+            --cap-drop ALL --cap-add NET_RAW --cap-add NET_ADMIN \
+            --read-only --tmpfs /tmp netport-radar:ci
+          # The runner reaches the page on its own loopback: host networking.
+          curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/
+      - name: No process is root
+        run: |
+          docker top radar -eo uid,pid,args
+          test "$(docker top radar -eo uid,pid | awk 'NR>1 {print $1}' | sort -u | xargs)" = 1000
+      - name: A request from the runner becomes a flight
+        run: |
+          docker exec -i -w /app radar node --input-type=module - < docker/smoke.mjs &
+          listener=$!
+          sleep 3
+          for _ in 1 2 3; do curl -fsS -o /dev/null https://example.com || true; sleep 2; done
+          wait "$listener"
+      - name: Stops on SIGTERM
+        run: |
+          docker stop --time 5 radar
+          test "$(docker inspect radar --format '{{.State.ExitCode}}')" = 0
+      - name: Container logs
+        if: always()
+        run: docker logs radar || true

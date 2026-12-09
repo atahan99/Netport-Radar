@@ -2,6 +2,26 @@
 
 ## Automated
 
+CI (`.github/workflows/ci.yml`) runs three check jobs on every push to `main`
+and every pull request:
+
+- `check`: Linux, Node 24, with a real tshark installed. Runs `npm run check`,
+  `npm run build`, a coverage table in the job summary (no threshold) and
+  `npm audit --omit=dev --audit-level=high`.
+- `check-node22`: Linux, Node 22 (the oldest supported), `npm run check`.
+- `check-macos`: macOS, Node 24, `npm run check` (no tshark, so the real
+  tshark test skips itself).
+
+A fourth job, `smoke`, runs the Playwright test. A fifth, `docker`, builds the
+image, checks that it refuses to start without its capabilities, starts it
+with the documented flags, checks that every process is uid 1000, and waits
+for a request made by the runner to appear in the WebSocket feed. It is not a
+required check. `release.yml` publishes the image on a version tag. CodeQL runs in its own
+workflow (`codeql.yml`) on pushes, pull requests and weekly. Actions are pinned
+to commit SHAs.
+
+Locally:
+
 ```bash
 npm run check                 # tsc (app + server), eslint, vitest
 npx vitest run --coverage     # server/ and src/lib/ coverage
@@ -13,10 +33,12 @@ The unit tests cover the capture parsers (fixture strings, so CI needs no captur
 tools), the flow tracker's phase machine, parallel-connection merging and
 snapshot, the pin check and airport codes, the traceroute output parser, the
 capture supervisor and its 30 s retry, the privilege drop's fail-closed checks,
+the broker's `init` validation, `binaryTrust` and the rule that the broker
+loads no third-party package,
 the WebSocket hub's origin/token gate, 16-client cap, `export_busy` reply and
 inbound validation, the static server's path confinement, the pcap socket's
 nonce check, the `lsof` parser and retention, and the live client's reconnect
-and init handling against a fake WebSocket. A globe test checks that shared
+and init handling against a fake WebSocket, and the keyboard shortcuts. A globe test checks that shared
 plane geometry and materials survive three-globe's `dispose`. The board, flight
 card, filter panel, filter chips and scene announcer have component tests on
 happy-dom. The map and globe views and the process wiring in `server/index.ts`
@@ -46,8 +68,12 @@ setTimeout(() => { console.log(JSON.stringify(n)); ws.close(); process.exit(0); 
 node -e 'const W=require("ws");const w=new W("ws://127.0.0.1:8090");w.on("open",()=>{w.send("null");setTimeout(()=>process.exit(0),500)})'
 lsof -ti tcp:8090 -sTCP:LISTEN
 
-# Paths outside dist/ must return 404.
-curl -s --path-as-is -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/../../etc/passwd
+# Paths outside dist/ never reach the filesystem: any path not indexed from
+# dist/ at startup gets index.html (200), so this prints <!doctype html>.
+curl -s --path-as-is http://127.0.0.1:8080/../../etc/passwd | head -c 15; echo
+
+# Responses forbid framing.
+curl -sI http://127.0.0.1:8080/ | grep -iE "x-frame-options|content-security-policy"
 ```
 
 ### Privilege paths
@@ -64,8 +90,40 @@ ps -axo user,pid,ppid,command | grep -E "server/index.ts|priv-broker|dumpcap|tsh
 ```
 
 A brokered start logs `[security] dropped to uid=…` and `[security] effective
-uid=…` with a non-zero uid. If the drop fails, the server exits. On SIGINT the
+uid=…` with a non-zero uid. If the drop fails, the server exits. If the
+capturer root runs, or a directory above it, is not root-owned or is group or
+world writable (Homebrew on Apple Silicon), the log also shows `[security] Root
+runs <path>, which a non-root user could replace` and the browser shows a
+notice; capture keeps running. On SIGINT the
 broker and capture processes must exit and the socket directory must be removed.
+
+### Docker image
+
+On a Linux host this captures the host's traffic. On Docker Desktop (macOS,
+Windows) it captures the Docker VM's, which is still enough to check the
+mechanics; reach the servers with `docker exec`, since the VM's loopback is
+not the Mac's.
+
+```bash
+docker build -t netport-radar:dev .
+
+# Must exit 1 and name the missing flags.
+docker run --rm --network host --cap-drop ALL netport-radar:dev
+
+docker run -d --name radar --init --network host \
+  --cap-drop ALL --cap-add NET_RAW --cap-add NET_ADMIN \
+  --read-only --tmpfs /tmp netport-radar:dev
+
+docker top radar -eo uid,pid,args          # every UID is 1000
+docker exec radar grep -E 'Cap(Eff|Bnd)' /proc/1/status   # CapBnd ends in 3000
+
+# Waits for init, then for a flight to example.com.
+docker exec -i -w /app radar node --input-type=module - < docker/smoke.mjs &
+curl -s -o /dev/null https://example.com   # on Docker Desktop: docker exec radar node -e "fetch('https://example.com')"
+wait
+
+docker stop radar && docker rm radar       # stops within a second, exit code 0
+```
 
 ### Process attribution
 

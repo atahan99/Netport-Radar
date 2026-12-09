@@ -80,7 +80,7 @@ function openBrowser(url: string): void {
   const cmd =
     process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start ""' : 'xdg-open';
   try {
-    execSync(`${cmd} "${url}"`);
+    execSync(`${cmd} "${url}"`, { stdio: 'ignore' }); // headless hosts and containers have no opener
   } catch {
     /* best effort */
   }

@@ -1,7 +1,8 @@
 // server/capture.ts
-// netport-radar capture backend. Priority: tshark (full dissection) → tcpdump
-// (port-based) → none (the UI shows install instructions). Dissection runs
-// locally; only reverse-DNS lookups and the home geo lookup go out.
+// netport-radar capture backend. Priority: tshark (full dissection), then tcpdump
+// (port-based), then none (the UI shows install instructions). Dissection runs
+// locally. The server's own outbound traffic is reverse-DNS lookups, the home
+// geo lookup (home.ts) and traceroute when a user asks for one (traceroute.ts).
 
 import { spawn, execSync, execFileSync, type ChildProcess } from 'child_process';
 import { existsSync } from 'fs';
@@ -126,7 +127,8 @@ export function detectBackend(): CaptureBackend {
 }
 
 // ── tshark — full DPI via the dissector stack ──────────────────────────────
-// Tab-separated fields (-T fields) stream one line per packet — robust + fast.
+// -T fields prints one tab-separated line per packet, which a line reader can
+// split without a JSON or PDML parser.
 const TSHARK_FIELDS = [
   'ip.src',
   'ip.dst',

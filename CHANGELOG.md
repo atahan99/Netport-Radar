@@ -2,6 +2,101 @@
 
 Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 
+## 0.6.0 (2026-12-09)
+
+### Added
+- Security flags outside the flight card. A flight with no DNS seen, an
+  impossible pin or an unverified pin shows as a `SECURITY CHECK` row on the
+  board, gets an amber ring on its map chip, and is counted in a Flags block
+  at the top of session stats. Clicking a flag count selects the newest
+  matching flight.
+- The legend lists the keyboard shortcuts, and `?` opens it.
+- Design records in `docs/design/` and three decision records in `docs/adr/`.
+- CI runs `npm run check` on Node 22 (the oldest supported version) and on
+  macOS, builds the bundle, and adds a coverage table to the job summary.
+- A Docker image for Linux hosts, `ghcr.io/atahan99/netport-radar`. No process
+  in it is root: it runs as uid 1000, `dumpcap` has `cap_net_raw,cap_net_admin`
+  as file capabilities, and it is started with `--network host --cap-drop ALL
+  --cap-add NET_RAW --cap-add NET_ADMIN`. It exits with a clear message when
+  the capabilities are missing. No process names in the container.
+- A `docker` CI job builds the image, runs it on the runner with the
+  documented flags and checks that a request from the runner shows up as a
+  flight.
+- A release workflow publishes the image for `linux/amd64` and `linux/arm64`
+  on a version tag, with a build provenance attestation. Dependabot watches
+  the base image.
+
+### Security
+- Under sudo, the root broker no longer looks binaries up in the invoking
+  user's `PATH`. The server resolves `dumpcap` or `tcpdump` once before the
+  privilege drop; the broker checks the path is absolute and names the right
+  binary, fixes its own `PATH` to the system directories, runs that same path
+  on every restart, and calls `/usr/sbin/lsof`.
+- The broker warns, in `[security]` log lines and a standing notice in the
+  browser, when the capturer or a directory above it is not root-owned or is
+  group/world writable (the usual Homebrew setup on Apple Silicon). Capture
+  continues.
+- The root broker no longer loads `geoip-lite`, `maxmind` or `lru-cache`: its
+  imports are Node built-ins and project files, and a test keeps it that way.
+- Reverse DNS is a display label only. A PTR name no longer merges a flow into
+  a host flight or marks it DoH, and SNI replaces a PTR name that arrived
+  first.
+- DNS answers count for "No DNS seen" only from inbound, non-loopback,
+  non-multicast packets from port 53, so mDNS and LLMNR answers can't vouch for
+  an address.
+- In token mode, a malformed WebSocket upgrade target no longer throws before
+  authentication.
+- The static server forbids framing (`X-Frame-Options: DENY`,
+  `frame-ancestors 'none'`).
+- A client that keeps requesting exports while past the 8 MB buffer limit is
+  disconnected.
+- GitHub Actions are pinned to commit SHAs, and the CI token is read-only.
+
+### Fixed
+- Arctic: sparklines and the radar follow the theme colours, the 3D globe sits
+  on a pale sky without stars, and home and VPN labels are readable.
+- Toolbar buttons have a visible focus ring and 3:1 borders, and are 36 px
+  below 1024 px. Filters and Legend have icons that match what they open.
+- Map credits no longer take the first two tab stops. Small labels are at
+  least 10 px, and log lines wrap at word boundaries.
+- The root-binary warning shows once as a dismissible notice instead of a
+  toast on every reconnect.
+- After a reload, flights in hold or descent started at the home airport
+  instead of where they were on their arcs.
+- A hidden browser tab kept every landed flight; they are now pruned on a
+  timer.
+- The client pushed to its store while nothing had changed, which re-rendered
+  the views when idle.
+- The flight card's progress bar updates on its own 4 Hz tick while a flight
+  moves.
+- Holding a shortcut key flipped its toggle at the key-repeat rate; `[` and `]`
+  still repeat. Shortcuts are ignored inside an open select or a modal dialog.
+- Session stats recompute once per second.
+- 3D globe: a plane's mesh is rebuilt when its aircraft type changes.
+- Server messages are checked for `packetsTotal`, `startedAt`, latitude and
+  longitude ranges and the interface list; an unknown theme on the globe falls
+  back to the default.
+- "Dismiss" on the reconnecting overlay stays dismissed until the next
+  connect.
+- 2D map: overlays are rebuilt after a map style reload.
+- A failed capturer spawn now goes through the restart path.
+
+### Changed
+- The board is styled as an airport departures display: amber on black in the
+  dark themes, columns for time, flight, destination, gate (the port) and
+  status, with the process and country on a second line. CRUISE is quiet;
+  HOLD, DESCENT and flags carry the colour. Headers use Barlow Condensed,
+  served from `public/fonts/`.
+- Session stats are collapsed to one line by default.
+- On phones the flight card takes the board's place instead of covering the
+  map.
+- `.npmrc` with `legacy-peer-deps` is gone; `npm ci` resolves peers strictly.
+- Test-only globe helpers and `Theme.globeTint` were removed.
+- `tsx` moved from `devDependencies` to `dependencies`: `npm run serve` needs
+  it at runtime, and the image installs with `npm ci --omit=dev`.
+- The server no longer prints the shell's "not found" line when no browser
+  opener is installed (headless Linux, containers).
+
 ## 0.5.1 (2026-12-08)
 
 ### Fixed
@@ -155,4 +250,4 @@ Notable changes. Versions follow [semver](https://semver.org/); dates are UTC.
 
 ## 0.3.1 and earlier
 
-See the [releases](../../releases) and tags `v0.1.0` to `v0.3.1` (2026-11-06).
+See the [tags](https://github.com/atahan99/Netport-Radar/tags) `v0.1.0` to `v0.3.1` (2026-11-06).

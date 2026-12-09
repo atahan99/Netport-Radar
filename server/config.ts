@@ -15,7 +15,7 @@ export const IS_LOCAL_BIND =
   BIND_HOST === '127.0.0.1' || BIND_HOST === 'localhost' || BIND_HOST === '::1';
 
 // One random token per boot, only when exposed beyond loopback. Loopback mode
-// stays tokenless — zero friction for the normal local case.
+// has no token; the origin check in ws.ts guards it instead.
 export const TOKEN: string | null = IS_LOCAL_BIND ? null : randomBytes(16).toString('hex');
 
 // ── Flow tracker / capture timings (ms) ─────────────────────────────────────

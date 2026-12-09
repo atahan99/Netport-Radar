@@ -26,3 +26,8 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  # The node base image in the Dockerfile, pinned by digest.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
