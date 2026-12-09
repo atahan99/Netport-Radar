@@ -1,7 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { validateBrokerInit, IFACE_RE, keepSocketOwner } from '../server/broker-protocol';
 
-const ok = { backend: 'tshark', iface: 'en0', sockPath: '/tmp/netport-Ab12cZ/pcap.sock', nonce: 'abc' };
+const ok = {
+  backend: 'tshark',
+  iface: 'en0',
+  sockPath: '/tmp/netport-Ab12cZ/pcap.sock',
+  nonce: 'abc',
+  bin: '/opt/homebrew/bin/dumpcap',
+  processInfo: false,
+};
+const tcpdump = { ...ok, backend: 'tcpdump', bin: '/usr/sbin/tcpdump' };
 
 describe('validateBrokerInit (root broker input)', () => {
   it('accepts a well-formed init', () => {
@@ -18,8 +26,16 @@ describe('validateBrokerInit (root broker input)', () => {
     expect(validateBrokerInit({ backend: 'tshark' }, true)).toBe('invalid init');
   });
   it('refuses tcpdump when there is no non-root user to drop to', () => {
-    expect(validateBrokerInit({ ...ok, backend: 'tcpdump' }, false)).toMatch(/refusing to dissect as root/);
-    expect(validateBrokerInit({ ...ok, backend: 'tcpdump' }, true)).toBeNull();
+    expect(validateBrokerInit(tcpdump, false)).toMatch(/refusing to dissect as root/);
+    expect(validateBrokerInit(tcpdump, true)).toBeNull();
+  });
+  it('only accepts an absolute path to the backend\'s own capturer (root spawns it)', () => {
+    for (const bin of ['dumpcap', './dumpcap', '/usr/bin/../../tmp/dumpcap', '/bin/sh', '/usr/sbin/tcpdump', '/tmp/dumpcap/', '', 7, undefined]) {
+      expect(validateBrokerInit({ ...ok, bin }, true), String(bin)).toMatch(/absolute path to dumpcap/);
+    }
+    expect(validateBrokerInit({ ...tcpdump, bin: '/opt/homebrew/bin/dumpcap' }, true)).toMatch(/absolute path to tcpdump/);
+    expect(validateBrokerInit({ ...ok, backend: 'none', bin: 'dumpcap' }, true)).toBeNull(); // nothing is spawned
+    expect(validateBrokerInit({ ...ok, processInfo: 'yes' }, true)).toBe('invalid init');
   });
   it('accepts real interface names', () => {
     for (const n of ['en0', 'utun4', 'eth0.100', 'br-abc123', 'wg0', 'wlp2s0']) expect(IFACE_RE.test(n), n).toBe(true);

@@ -50,7 +50,7 @@ export function superviseCapture(
       ev.noBackend();
       return;
     }
-    p.on('exit', () => {
+    const onExit = () => {
       if (p !== proc || stopped || permissionDenied) return;
       const now = Date.now();
       const recent = now - lastRestart < DEAD_WINDOW_MS;
@@ -69,7 +69,10 @@ export function superviseCapture(
       setTimeout(() => {
         if (p === proc && !stopped && !permissionDenied) spawn();
       }, RESTART_DELAY_MS);
-    });
+    };
+    p.on('exit', onExit);
+    // A failed spawn (binary missing) emits 'error' and never 'exit'.
+    p.on('error', () => p.pid === undefined && onExit());
   };
 
   spawn();

@@ -303,9 +303,10 @@ export class FlowTracker {
   }
 
   ingest(p: RawPacket): void {
-    for (const ip of p.dnsAnswers ?? []) this.dnsIps.set(ip, true);
     // never shown/logged: loopback + multicast/broadcast (local discovery chatter)
     if (isLoopback(p.srcIp) || isLoopback(p.dstIp) || isMulticast(p.dstIp)) return;
+    // Only a unicast reply from port 53 vouches for an IP; mDNS/LLMNR answers are anyone's to forge.
+    if (p.direction === 'inbound' && p.srcPort === 53) for (const ip of p.dnsAnswers ?? []) this.dnsIps.set(ip, true);
     // self-noise: reverse-DNS (ours + the OS's) shouldn't appear as DNS flights
     if (p.host && (p.host.endsWith('.in-addr.arpa') || p.host.endsWith('.ip6.arpa'))) return;
 
@@ -371,7 +372,8 @@ export class FlowTracker {
     // Only the flow's own connection ending lands it — a parallel one closing must not.
     if ((p.tcpFin || p.tcpRst) && tuple === this.tupleKey(f)) flow.finRst = true;
     if (p.pid && p.procName && !flow.pktProc) flow.pktProc = { pid: p.pid, name: p.procName };
-    if (p.host && !flow.hostnameResolved) {
+    // !f.sni, not !hostnameResolved: a reverse-DNS label must not block the real name.
+    if (p.host && !f.sni) {
       f.hostname = p.host;
       f.sni = p.host;
       flow.hostnameResolved = true;
@@ -551,9 +553,8 @@ export class FlowTracker {
         // Process livery (brand color) wins; only hash the hostname when the
         // owning process is still unknown.
         if (!flow.processResolved) flow.flight.liveryColor = liveryColor(name);
+        // A label only: PTR is set by whoever owns the IP, so it never merges flights or marks DoH.
         if (flow.opened) this.opts.onEvent({ event: 'hostname', id: flow.flight.id, hostname: name });
-        this.maybeReclassifyDoH(flow);
-        this.tryRekeyByHostname(flow, flow.storageKey);
       });
     }
 

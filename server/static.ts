@@ -57,6 +57,8 @@ export function serveDist(root: string, port: number, host: string): void {
   http
     .createServer((req, res) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
       const file = resolveStatic(files, req.url ?? '/');
       if (!file) {
         res.statusCode = 404;

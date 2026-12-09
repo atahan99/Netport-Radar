@@ -1,7 +1,7 @@
 // server/capture.ts
 // netport-radar capture backend. Priority: tshark (full dissection) → tcpdump
 // (port-based) → none (the UI shows install instructions). Dissection runs
-// locally — nothing leaves the machine.
+// locally; only reverse-DNS lookups and the home geo lookup go out.
 
 import { spawn, execSync, execFileSync, type ChildProcess } from 'child_process';
 import { existsSync } from 'fs';
@@ -14,13 +14,10 @@ import { open as openMmdb, type Reader, type CityResponse, type AsnResponse } fr
 import { LRUCache } from 'lru-cache';
 import type { DetectedProtocol, HomeAirport } from '../src/types';
 import { greatCircleKm } from '../src/lib/interpolate';
-import { WS_PORT } from './config';
 import { resolveDropTarget } from './privdrop';
+import { CAPTURE_FILTER, TSHARK_ERR, TCPDUMP_ERR, watchStderr, type CaptureBackend } from './capture-raw';
 
-// Our own WS feed must never be captured as traffic.
-const CAPTURE_FILTER = `not port ${WS_PORT}`;
-
-export type CaptureBackend = 'tshark' | 'tcpdump' | 'none';
+export type { CaptureBackend };
 
 export interface RawPacket {
   srcIp: string;
@@ -158,8 +155,6 @@ export function tsharkOutputArgs(processInfo: boolean): string[] {
   // -M: reset dissector state every 500k packets so a long run doesn't grow memory forever.
   return ['-l', '-n', '-M', '500000', '-T', 'fields', '-E', 'separator=\t', '-E', 'occurrence=a', ...fields.flatMap((f) => ['-e', f])];
 }
-const TSHARK_ERR = /error|permission|denied|couldn't|failed/i;
-const TCPDUMP_ERR = /error|permission|denied/i;
 
 // Turn a text stream (decoder stdout) into RawPackets, one per line.
 function readLines(
@@ -181,14 +176,6 @@ function readLines(
     }
   });
   stream.resume(); // the broker's socket arrives paused; a 'data' listener alone won't start it
-}
-
-function watchStderr(proc: ChildProcess, errRe: RegExp, onError: (msg: string) => void): void {
-  proc.stderr!.on('data', (d: Buffer) => {
-    const msg = d.toString();
-    if (errRe.test(msg)) onError(msg.trim());
-  });
-  proc.on('error', (e) => onError(String(e)));
 }
 
 // Read a capture/decoder process whose stdout is one packet per line. When
@@ -553,40 +540,7 @@ export function detectHomeAirports(
   });
 }
 
-// ── Privilege-split capture ────────────────────────────────────────────────
-// Brokered mode keeps packet parsing out of root. The root broker only opens the
-// capture device; whatever parses hostile traffic runs as the invoking user:
-//   tshark backend:  root dumpcap writes raw pcap → the parent runs tshark on it
-//   tcpdump backend: tcpdump -Z <user> opens BPF as root, then drops to the user
-//                    before dissecting (macOS libpcap can't read pcap from a
-//                    pipe, so the parent just parses its text output).
-
-export function startRawCapture(
-  backend: CaptureBackend,
-  iface: string,
-  dropUser: string,
-  onError: (msg: string) => void,
-): ChildProcess | null {
-  let proc: ChildProcess;
-  if (backend === 'tshark') {
-    // Process info lives in pcapng blocks; plain pcap can't carry it.
-    const pi = processInfoSupported();
-    const fmt = pi ? ['--process-info', '-F', 'pcapng'] : ['-F', 'pcap'];
-    proc = spawn(dumpcapPath(), ['-i', iface, '-p', '-f', CAPTURE_FILTER, ...fmt, '-q', '-w', '-'], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    watchStderr(proc, TSHARK_ERR, onError);
-  } else if (backend === 'tcpdump') {
-    proc = spawn('tcpdump', ['-i', iface, '-Z', dropUser, '-l', '-n', '-t', '-U', CAPTURE_FILTER], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    watchStderr(proc, TCPDUMP_ERR, onError);
-  } else {
-    return null; // 'none': the supervisor reports no_backend
-  }
-  return proc;
-}
-
+// ── Decoder for the root broker's stream (the capture side is capture-raw.ts) ──
 export interface Decoder {
   stop(): void;
 }

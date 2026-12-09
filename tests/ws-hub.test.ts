@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import { WsHub, parseClientMessage } from '../server/ws';
+import { WsHub, parseClientMessage, verifyClient } from '../server/ws';
 import type { BackendInfo, HomeAirport, ServerMessage } from '../src/types';
 
 const HOME: HomeAirport[] = [{ id: 'primary', label: 'Home', lat: 0, lng: 0, ip: '', isVpn: false }];
@@ -95,6 +95,16 @@ describe('WsHub security gate', () => {
     await expect(connect(port)).rejects.toThrow('rejected'); // no token
     await expect(connect(port, { path: '/?token=wrong' })).rejects.toThrow('rejected');
     await expect(connect(port, { path: '/?token=s3cr3t' })).resolves.toBeDefined();
+  });
+});
+
+describe('verifyClient', () => {
+  it('token mode: an unparseable request target is refused, not thrown', () => {
+    const opts = { host: '0.0.0.0', token: 's3cr3t' };
+    for (const url of ['//:1', '//', 'http://[', '/?token=s3cr3t%']) {
+      expect(verifyClient(opts, { req: { url } as never }), url).toBe(false);
+    }
+    expect(verifyClient(opts, { req: { url: '/?token=s3cr3t' } as never })).toBe(true);
   });
 });
 
@@ -202,6 +212,24 @@ describe('WsHub inbound validation', () => {
     expect(late.msgs.map((m) => m.type)).toEqual(['init']);
     first.ws.close();
     late.ws.close();
+  });
+
+  it('a standing notice is replayed to every later client', async () => {
+    const { hub, port } = makeHub(null);
+    hub.notice('untrusted_binary', 'root runs a replaceable binary', true);
+    for (let i = 0; i < 2; i++) {
+      const { ws, msgs } = await connect(port, { want: 2 });
+      expect(msgs[1]).toMatchObject({ type: 'error', code: 'untrusted_binary' });
+      ws.close();
+    }
+  });
+
+  it('a repeated export request from a client past the drop limit disconnects it', () => {
+    const { hub } = makeHub(null);
+    const stuck = { readyState: 1, bufferedAmount: 9 << 20, send: vi.fn(), terminate: vi.fn() };
+    (hub as unknown as { sendTo: (ws: unknown, m: ServerMessage) => void }).sendTo(stuck, { type: 'log', ndjson: 'x' });
+    expect(stuck.terminate).toHaveBeenCalled();
+    expect(stuck.send).not.toHaveBeenCalled();
   });
 
   it('stops replaying an error once cleared', async () => {

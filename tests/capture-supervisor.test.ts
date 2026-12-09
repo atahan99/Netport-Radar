@@ -52,6 +52,20 @@ describe('superviseCapture', () => {
     expect(calls).toEqual(['restarting', 'dead', 'dead']);
   });
 
+  it('treats a failed spawn (error, no exit) like an exit', () => {
+    const { procs, calls } = setup();
+    procs[0].emit('error', new Error('spawn dumpcap ENOENT'));
+    expect(calls).toEqual(['restarting']);
+    vi.advanceTimersByTime(2000);
+    expect(procs).toHaveLength(2);
+    procs[1].emit('error', new Error('spawn dumpcap ENOENT'));
+    expect(calls).toEqual(['restarting', 'dead']);
+    // a running process that reports an error (failed kill) has not exited
+    Object.assign(procs[1], { pid: 1234 });
+    procs[1].emit('error', new Error('kill EPERM'));
+    expect(calls).toEqual(['restarting', 'dead']);
+  });
+
   it('stop() cancels the 30s dead retry', () => {
     const { sup, procs } = setup();
     procs[0].emit('exit');

@@ -588,6 +588,43 @@ describe('DoH reclassification', () => {
   });
 });
 
+describe('reverse DNS is a label, not identity', () => {
+  const hostnames = (events: FlightEvent[]) =>
+    events.filter((e): e is Extract<FlightEvent, { event: 'hostname' }> => e.event === 'hostname');
+
+  it('SNI still names a flight that a PTR answer labelled first', async () => {
+    const dns = await import('dns/promises');
+    (dns.reverse as Mock).mockResolvedValueOnce(['ptr.hosting.example']);
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ dstIp: '198.51.100.30' }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(opened(events)!.flight).toMatchObject({ hostname: 'ptr.hosting.example', sni: undefined });
+    tracker.ingest(pkt({ dstIp: '198.51.100.30', host: 'real.example.com' }));
+    expect(hostnames(events).at(-1)).toMatchObject({ hostname: 'real.example.com', sni: 'real.example.com' });
+    expect(tracker.snapshot()[0]).toMatchObject({ hostname: 'real.example.com', sni: 'real.example.com' });
+    // and it is now filed by host: a second connection with that SNI joins it
+    tracker.ingest(pkt({ dstIp: '198.51.100.30', srcPort: 50001, host: 'real.example.com' }));
+    expect(tracker.snapshot()).toHaveLength(1);
+    tracker.stop();
+  });
+
+  it('a PTR name equal to an existing host flight neither merges into it nor becomes DoH', async () => {
+    const dns = await import('dns/promises');
+    (dns.reverse as Mock).mockRejectedValueOnce(new Error('no dns')).mockResolvedValueOnce(['dns.google']);
+    const { events, tracker } = setup();
+    tracker.ingest(pkt({ dstIp: '198.51.100.10', host: 'dns.google' })); // real SNI: DoH
+    tracker.ingest(pkt({ dstIp: '198.51.100.20', srcPort: 50001 })); // someone else's IP whose PTR claims the name
+    await vi.advanceTimersByTimeAsync(300);
+    const flights = tracker.snapshot();
+    expect(flights.map((f) => [f.dstIp, f.detectedProtocol, f.hostname])).toEqual([
+      ['198.51.100.10', 'DoH', 'dns.google'],
+      ['198.51.100.20', 'HTTPS', 'dns.google'],
+    ]);
+    expect(events.filter((e) => e.event === 'closed')).toHaveLength(0);
+    tracker.stop();
+  });
+});
+
 describe('throughput ring (bytesPerSec)', () => {
   it('computes bytesPerSec from the rolling 3s window and decays to 0 when idle', async () => {
     const { events, tracker } = setup();
@@ -820,8 +857,12 @@ describe('noDns', () => {
     return r;
   };
 
-  const otherAnswer = (tracker: FlowTracker) =>
-    tracker.ingest(pkt({ dstIp: '127.0.0.53', srcPort: 53, dstPort: 53, protocol: 'UDP', dnsAnswers: ['1.1.1.1'] }));
+  // A resolver's reply: inbound, unicast, from port 53.
+  const answer = (tracker: FlowTracker, ip: string, over: Partial<RawPacket> = {}) =>
+    tracker.ingest(
+      pkt({ direction: 'inbound', srcIp: '192.168.1.1', dstIp: '192.168.1.5', srcPort: 53, dstPort: 53000, protocol: 'UDP', dnsAnswers: [ip], ...over }),
+    );
+  const otherAnswer = (tracker: FlowTracker) => answer(tracker, '1.1.1.1');
 
   it('flags a flow with no DNS answer and no SNI 5s after open', async () => {
     const { events, tracker } = await afterGrace();
@@ -836,10 +877,24 @@ describe('noDns', () => {
 
   it('is false when DNS answered the IP', async () => {
     const { events, tracker } = await afterGrace();
-    tracker.ingest(pkt({ dstIp: '127.0.0.53', srcPort: 53, dstPort: 53, protocol: 'UDP', dnsAnswers: ['8.8.8.8'] }));
+    otherAnswer(tracker);
+    answer(tracker, '8.8.8.8');
     tracker.ingest(pkt());
     await vi.advanceTimersByTimeAsync(8000);
     expect(noDnsPatches(events)).toEqual([]);
+    tracker.stop();
+  });
+
+  it('ignores answers that are multicast, not from port 53, outbound or on loopback', async () => {
+    const { events, tracker } = await afterGrace();
+    otherAnswer(tracker);
+    answer(tracker, '8.8.8.8', { dstIp: '224.0.0.251', srcPort: 5353, dstPort: 5353 }); // mDNS
+    answer(tracker, '8.8.8.8', { srcPort: 5355 }); // LLMNR
+    answer(tracker, '8.8.8.8', { direction: 'outbound', srcIp: '192.168.1.5', dstIp: '192.168.1.1' });
+    answer(tracker, '8.8.8.8', { srcIp: '127.0.0.53', dstIp: '127.0.0.1' });
+    tracker.ingest(pkt());
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(noDnsPatches(events)).toEqual([{ noDns: true }]);
     tracker.stop();
   });
 

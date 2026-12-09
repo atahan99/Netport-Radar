@@ -69,8 +69,12 @@ export function verifyClient(
   if (opts.token !== null) {
     // Exposed beyond loopback: the token is the only gate. Origin headers are
     // browser-controlled and can be forged by non-browser LAN clients.
-    const url = new URL(info.req.url ?? '/', 'ws://x');
-    return tokenMatches(url.searchParams.get('token'), opts.token);
+    try {
+      const url = new URL(info.req.url ?? '/', 'ws://x');
+      return tokenMatches(url.searchParams.get('token'), opts.token);
+    } catch {
+      return false; // a target like "//:1" does not parse; it must not throw pre-auth
+    }
   }
   // Loopback: reachable only from this machine. Remaining threat is a hostile
   // website in the user's own browser — so require a local Origin. No Origin
@@ -98,6 +102,7 @@ export class WsHub {
   private flushTimer: ReturnType<typeof setInterval>;
   private ready: boolean;
   private lastError: { code: string; message: string } | null = null;
+  private standing: { code: string; message: string }[] = []; // notices every later client also gets
   private needsResync = new WeakSet<WebSocket>(); // missed a message → owes a fresh init
   // Export frame still draining. A Set, not per-socket: one export at a time in the
   // whole hub, so clients that never read can't each pin ~80 MB.
@@ -179,8 +184,10 @@ export class WsHub {
   }
 
   // A one-off warning (the client shows a toast): not replayed to late joiners,
-  // and not cleared by the next packet the way a capture error is.
-  notice(code: string, message: string): void {
+  // and not cleared by the next packet the way a capture error is. `standing`
+  // replays it to every later client instead (boot-time security warnings).
+  notice(code: string, message: string, standing = false): void {
+    if (standing) this.standing.push({ code, message });
     this.broadcast({ type: 'error', code, message });
   }
 
@@ -199,6 +206,7 @@ export class WsHub {
   // follows because applying init clears the client's sticky error.
   private sendInit(ws: WebSocket): void {
     this.sendTo(ws, { type: 'init', ...this.getInit() });
+    for (const n of this.standing) this.sendTo(ws, { type: 'error', ...n });
     if (this.lastError) this.sendTo(ws, { type: 'error', ...this.lastError });
   }
 
@@ -251,6 +259,11 @@ export class WsHub {
   // clients this is for (behind, or mid-export).
   private rejectBusyExport(ws: WebSocket): boolean {
     if (this.exporting.size === 0 && ws.bufferedAmount <= WS_SKIP_BUFFERED) return false;
+    // This send skips push()'s limit: a client that never reads must not grow the buffer by asking again.
+    if (ws.bufferedAmount > WS_DROP_BUFFERED) {
+      ws.terminate();
+      return true;
+    }
     const busy: ServerMessage = {
       type: 'error',
       code: 'export_busy',

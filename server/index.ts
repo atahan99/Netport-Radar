@@ -320,7 +320,7 @@ async function main(): Promise<void> {
   }
 
   // Brokered path: fork the root broker, wire its IPC into the tracker/WS, then
-  // drop this process to the invoking user. The broker owns tshark + lsof.
+  // drop this process to the invoking user. The broker owns dumpcap/tcpdump + lsof.
   async function startBrokeredCapture(target: DropTarget): Promise<CaptureControl> {
     // Still root here. The pcap socket lives in a fresh root-owned 0700 dir and
     // we listen before the drop: the listening fd keeps accepting afterwards,
@@ -350,6 +350,9 @@ async function main(): Promise<void> {
         case 'err':
           ws.error('capture_error', m.msg);
           break;
+        case 'notice':
+          ws.notice('untrusted_binary', m.msg, true);
+          break;
         case 'dead':
           ws.error('capture_dead', 'Capture keeps dying — check permissions or the interface (see README).');
           break;
@@ -371,7 +374,9 @@ async function main(): Promise<void> {
         /* broker gone */
       }
     };
-    sendBroker({ t: 'init', backend, iface, sockPath, nonce });
+    // Resolved once, while still root; the broker spawns this exact path on every restart.
+    const bin = resolvedPath(backend === 'tcpdump' ? 'tcpdump' : dumpcapPath());
+    sendBroker({ t: 'init', backend, iface, sockPath, nonce, bin, processInfo: backend === 'tshark' && processInfoSupported() });
     sendProcessBoost = () => sendBroker({ t: 'boost' }); // the broker owns lsof
     dropPrivileges(target); // everything below this line runs as the invoking user
     assertPrivilegesDropped(true);

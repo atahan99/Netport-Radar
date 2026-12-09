@@ -7,13 +7,13 @@
 // parent only decodes streams that came from this broker.
 //
 // Parent → broker: init / switch / boost / stop (IPC)
-// Broker → parent: proc / permission / err / dead / restarting / no_backend (IPC),
+// Broker → parent: proc / permission / err / notice / dead / restarting / no_backend (IPC),
 //                  plus one socket connection per capture instance (pcap data)
 
 import net from 'net';
 import * as os from 'os';
 import type { ChildProcess } from 'child_process';
-import { startRawCapture, type CaptureBackend } from './capture';
+import { startRawCapture, binaryTrust, type CaptureBackend } from './capture-raw';
 import { superviseCapture } from './capture-supervisor';
 import { IFACE_RE, validateBrokerInit, keepSocketOwner } from './broker-protocol';
 import { removeSockDir } from './pcap-socket';
@@ -23,22 +23,28 @@ export type BrokerOut =
   | { t: 'proc'; entries: [string, ProcEntry][] }
   | { t: 'permission' }
   | { t: 'err'; msg: string }
+  | { t: 'notice'; msg: string } // a standing warning, not a capture failure
   | { t: 'dead' }
   | { t: 'restarting' }
   | { t: 'no_backend' };
 
 export type BrokerIn =
-  | { t: 'init'; backend: CaptureBackend; iface: string; sockPath: string; nonce: string }
+  | { t: 'init'; backend: CaptureBackend; iface: string; sockPath: string; nonce: string; bin: string; processInfo: boolean }
   | { t: 'switch'; iface: string }
   | { t: 'boost' } // parent saw an unattributed flow — poll lsof faster
   | { t: 'stop' };
 
 const send = (m: BrokerOut) => process.send?.(m);
 
+// Root resolves nothing through the invoking user's PATH (Homebrew dirs are user-owned).
+process.env.PATH = '/usr/sbin:/usr/bin:/sbin:/bin';
+
 let backend: CaptureBackend = 'tshark';
 let iface = 'en0';
 let sockPath = '';
 let nonce = '';
+let bin = '';
+let processInfo = false;
 let initialized = false;
 let sup: ReturnType<typeof superviseCapture> | null = null;
 
@@ -51,7 +57,7 @@ const dropUserOk = /^[a-z_][a-z0-9_.-]*$/i.test(dropUser) && dropUser !== 'root'
 
 // Raw capture whose output streams to the parent over the nonce-gated socket.
 function spawnRaw(onError: (msg: string) => void): ChildProcess | null {
-  const p = startRawCapture(backend, iface, dropUser, onError);
+  const p = startRawCapture(backend, iface, dropUser, bin, processInfo, onError);
   if (!p) return null;
   const conn = net.createConnection(sockPath, () => {
     conn.write(`${nonce}\n`);
@@ -98,6 +104,16 @@ process.on('message', (m: BrokerIn) => {
     iface = m.iface;
     sockPath = m.sockPath;
     nonce = m.nonce;
+    bin = m.bin;
+    processInfo = m.processInfo;
+    // Owner's decision: warn and keep capturing; refusing would break Homebrew installs.
+    const problems = backend === 'none' ? [] : binaryTrust(bin);
+    if (problems.length) {
+      const head = `Root runs ${bin}, which a non-root user could replace`;
+      console.warn(`[security] ${head}:\n${problems.map((p) => `[security]   ${p}`).join('\n')}`);
+      const more = problems.length > 1 ? ` (+${problems.length - 1} more, see the server log)` : '';
+      send({ t: 'notice', msg: `${head}: ${problems[0]}${more}.` });
+    }
     process.once('exit', () => removeSockDir(sockPath)); // root-owned: the dropped parent can't
     startSupervisor();
     const sudoUid = Number(process.env.SUDO_UID);

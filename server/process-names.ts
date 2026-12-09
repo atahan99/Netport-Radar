@@ -7,6 +7,7 @@
 
 
 import { execFile } from 'child_process';
+import { existsSync } from 'fs';
 import { normalizeProcess } from '../src/lib/livery';
 import {
   PROCESS_POLL_MS,
@@ -33,10 +34,13 @@ let lastPollAt = 0;
 // for a short window so fresh connections get their process/livery fast.
 let boostUntil = 0;
 
+// Root runs this in the broker: the system lsof by path, PATH only where it lives elsewhere (Linux).
+const LSOF = existsSync('/usr/sbin/lsof') ? '/usr/sbin/lsof' : 'lsof';
+
 function runLsof(): Promise<string> {
   return new Promise((resolve) => {
     execFile(
-      'lsof',
+      LSOF,
       ['-i', '-nP', '+c0', '-FpcuPn'],
       { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 10_000 }, // a hung lsof must not stall polling forever
       (error, stdout) => {
