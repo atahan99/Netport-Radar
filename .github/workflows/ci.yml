@@ -5,16 +5,21 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# Job ids `check` and `smoke` are required status checks on main: do not rename
+# them or turn them into a matrix (that would rename the contexts).
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
-      # .npmrc sets legacy-peer-deps=true (React 19 peer ranges), honored by npm ci.
       - run: npm ci
       # Real tshark (+ text2pcap) for tests/tshark-real.test.ts: catches field
       # output changes across Wireshark versions that fixture strings can't.
@@ -22,18 +27,60 @@ jobs:
       # tsc (app) + tsc (server) + eslint + vitest. Capture parsers run on
       # fixture strings plus one real tshark pass; no live capture needed.
       - run: npm run check
+      - run: npm run build
+      # Coverage table in the job summary. Informational: no threshold gate.
+      # A second vitest run (about 2 s) keeps `npm run check` unchanged.
+      - name: Coverage summary
+        run: |
+          set -o pipefail
+          {
+            echo '### Coverage'
+            echo '```'
+            NO_COLOR=1 npx vitest run --coverage --coverage.reporter=text --reporter=dot | sed -n '/% Stmts/,$p'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       # Runtime dependencies only: the shipped code must have no high/critical
       # advisories. Dev-toolchain advisories are reviewed on dependency bumps.
       - run: npm audit --omit=dev --audit-level=high
+
+  # Oldest supported Node (package.json engines: >=22).
+  check-node22:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tshark
+      - run: npm run check
+
+  # macOS is the primary platform. No tshark here: tests/tshark-real.test.ts
+  # skips itself when tshark or text2pcap is missing.
+  check-macos:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
 
   # Browser smoke test: demo mode in headless Chromium (map, board, toolbar,
   # legend, flight card, 3D globe). Catches breaks unit tests can't see, like a
   # renderer worker failing to load.
   smoke:
     runs-on: ubuntu-latest
+    # A slow apt mirror once stretched `playwright install --with-deps` to 22 min.
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -43,7 +90,7 @@ jobs:
         env:
           CI: 'true'
       - if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-traces
           path: test-results/
