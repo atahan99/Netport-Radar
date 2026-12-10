@@ -426,11 +426,14 @@ export default function GlobeView() {
 
   // Lights, initial camera, auto-rotate. The library can call onGlobeReady during its own
   // mount, before React has attached the ref, so the setup runs in an effect after it.
-  const [ready, setReady] = useState(false);
-  const onGlobeReady = useCallback(() => setReady(true), []);
-  useEffect(() => {
+  // A state update here would be dropped with a warning, so the two orders are handled by
+  // hand: ready before the ref (the mount effect runs the setup) or after it (the callback does).
+  const readyRef = useRef(false);
+  const setupDone = useRef(false);
+  const setup = useCallback(() => {
     const g = globe.current;
-    if (!ready || !g) return;
+    if (!readyRef.current || !g || setupDone.current) return;
+    setupDone.current = true;
     const scene = g.scene();
     scene.add(new THREE.AmbientLight(0xffffff, 0.7));
     const dir = new THREE.DirectionalLight(0xffffff, 0.85);
@@ -462,7 +465,12 @@ export default function GlobeView() {
       }, 2500);
     });
     rendererRef.current = g.renderer() as unknown as { forceContextLoss(): void };
-  }, [ready]);
+  }, []);
+  const onGlobeReady = useCallback(() => {
+    readyRef.current = true;
+    setup();
+  }, [setup]);
+  useEffect(setup, [setup]);
 
   // react-globe.gl disposes the renderer on unmount but doesn't release the
   // WebGL context; without this, 2D↔3D toggling piles up contexts until the

@@ -1,10 +1,12 @@
 import { test, expect } from '@playwright/test';
 
 // One pass through the main UI in demo mode: map, board, toolbar, legend,
-// flight card and the 3D globe. Fails on any uncaught page error.
+// flight card and the 3D globe. Fails on any uncaught page error or React console error.
 test('demo mode renders and the main controls work', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // React reports misuse (such as a state update before mount) on the console, not as an exception.
+  page.on('console', (m) => m.type() === 'error' && m.text().includes('React') && errors.push(m.text()));
 
   await page.goto('/');
   await expect(page.locator('.maplibregl-canvas')).toBeVisible();
