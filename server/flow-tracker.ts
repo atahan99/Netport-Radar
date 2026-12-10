@@ -122,7 +122,8 @@ function beaconPeriod(starts: number[]): number | undefined {
   const mid = sorted.length >> 1;
   const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   const even = gaps.every((g) => g >= BEACON_MIN_MS && g <= BEACON_MAX_MS && Math.abs(g - median) <= BEACON_JITTER * median);
-  return even ? Math.round(median) : undefined;
+  // Whole seconds: a millisecond of drift must not re-patch every flagged flight.
+  return even ? Math.round(median / 1000) * 1000 : undefined;
 }
 
 const isEnding = (f: Flow) => f.finRst || f.closedAt !== undefined;
