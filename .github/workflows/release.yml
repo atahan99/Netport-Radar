@@ -1,7 +1,7 @@
 name: Release image
 
-# Pushing a version tag (v0.6.0) publishes ghcr.io/atahan99/netport-radar as
-# 0.6.0, 0.6 and latest, for linux/amd64 and linux/arm64, with a signed build
+# Pushing a version tag (v1.0.0) publishes ghcr.io/atahan99/netport-radar as
+# 1.0.0, 1.0 and latest, for linux/amd64 and linux/arm64, with a signed build
 # provenance attestation.
 on:
   push:

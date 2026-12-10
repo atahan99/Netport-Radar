@@ -1,6 +1,6 @@
 # ADR 0002: `cat | tshark -r /dev/stdin` instead of `tshark -i -`
 
-Status: accepted (2026-12-05, commit `1dec542`). Code: `startDecoder` in
+Status: accepted (2026-12-05). Code: `startDecoder` in
 `server/capture.ts`, `startRawCapture` in `server/capture-raw.ts`.
 
 ## Context

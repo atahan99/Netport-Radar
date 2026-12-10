@@ -18,8 +18,9 @@ with the documented flags, checks that every process is uid 1000, and waits
 for a request made by the runner to appear in the WebSocket feed. It then runs
 the image as root with `SUDO_UID`, `SUDO_GID` and `SUDO_USER` set, which is
 the sudo path: a request must appear in the feed through the broker, with
-`dumpcap` and the broker as uid 0 and `tshark` and the server as uid 1000. It
-is not a required check. `release.yml` publishes the image on a version tag. CodeQL runs in its own
+`dumpcap` and the broker as uid 0 and `tshark` and the server as uid 1000, and
+the job fails if any other process is root. It is not a required check.
+`release.yml` publishes the image on a version tag. CodeQL runs in its own
 workflow (`codeql.yml`) on pushes, pull requests and weekly. Actions are pinned
 to commit SHAs.
 
@@ -32,21 +33,29 @@ npm audit --omit=dev          # runtime dependencies (CI fails on high/critical)
 npm run test:e2e              # browser smoke test (demo mode, headless Chromium)
 ```
 
-The unit tests cover the capture parsers (fixture strings, so CI needs no capture
-tools), the flow tracker's phase machine, parallel-connection merging,
-snapshot and regular-interval rule (on an injected clock), the pin check and airport codes, the traceroute output parser, the
-capture supervisor and its 30 s retry, the privilege drop's fail-closed checks,
-the broker's `init` validation, `binaryTrust` and the rule that the broker
-loads no third-party package,
-the WebSocket hub's origin/token gate, 16-client cap, `export_busy` reply,
-`init` protocol version, `stats` broadcast and inbound validation, the control-message handler's rate limits and replies, the static server's path confinement, the pcap socket's
-stream handoff and directory mode, the `lsof` parser and retention, and the live client's reconnect
-and init handling (including a protocol version mismatch and `stats`) against
-a fake WebSocket, the default-route notice decision, and the keyboard shortcuts. A globe test checks that shared
-plane geometry and materials survive three-globe's `dispose`. The board, flight
-card, filter panel, filter chips, session stats (with the Capture block) and scene announcer have component tests on
-happy-dom. The map and globe views and the process wiring in `server/index.ts`
-are checked live instead (below).
+`npm run check` runs 393 tests in 50 files. On the server side they cover:
+
+- the capture parsers, on fixture strings, so CI needs no capture tools
+- the flow tracker's phase machine, parallel-connection merging, snapshot and
+  regular-interval rule, on an injected clock
+- the pin check, the airport codes and the traceroute output parser
+- the capture supervisor and its 30 s retry
+- the privilege drop's fail-closed checks, the broker's `init` validation,
+  `binaryTrust` and the rule that the broker loads no third-party package
+- the pcap socket's stream handoff and directory mode
+- the WebSocket hub's origin/token gate, 16-client cap, `export_busy` reply,
+  `init` protocol version, `stats` broadcast and inbound validation
+- the control-message handler's rate limits and replies, and the static
+  server's path confinement
+- the `lsof` parser and retention, and the default-route notice decision
+
+On the client side they cover the live client's reconnect and `init` handling
+against a fake WebSocket (including a protocol version mismatch and `stats`),
+the themes and the keyboard shortcuts. A globe test checks that shared plane
+geometry and materials survive three-globe's `dispose`. The board, flight
+card, filter panel, filter chips, session stats (with the Capture block) and
+scene announcer have component tests on happy-dom. The map and globe views and
+the process wiring in `server/index.ts` are checked live instead (below).
 
 `tests/replay.test.ts` is the end-to-end test: `tests/fixtures/example-com.pcap`
 (44 packets, one HTTPS and one HTTP request to example.com, recorded inside a
@@ -54,7 +63,7 @@ container so it holds no personal traffic) goes through the real tshark, the
 parser and the flow tracker on the capture's own clock. It checks the DNS,
 HTTPS and HTTP flights and that two runs give the same events. It is skipped
 where tshark is missing. `npm run bench` repeats that capture to 500,000
-packets and times the tracker alone: about 1.9 million packets a second on an
+packets and times the tracker alone: about 2 million packets a second on an
 Apple M-series laptop.
 
 ## Live checks
@@ -106,9 +115,10 @@ A brokered start logs `[security] dropped to uid=…` and `[security] effective
 uid=…` with a non-zero uid. If the drop fails, the server exits. If the
 capturer root runs, or a directory above it, is not root-owned or is group or
 world writable (Homebrew on Apple Silicon), the log also shows `[security] Root
-runs <path>, which a non-root user could replace` and the browser shows a
-notice; capture keeps running. On SIGINT the
-broker and capture processes must exit and the socket directory must be removed.
+runs <path>, which a non-root user could replace` and the toolbar shows a
+warning icon that opens the Warnings tab; capture keeps running. On SIGINT the
+broker and capture processes must exit and the socket directory
+(`/tmp/netport-*`) must be removed.
 
 ### Docker image
 

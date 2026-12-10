@@ -66,8 +66,8 @@ vulnerabilities unless they show a way past the stated limit.
   binary, sets its own `PATH` to `/usr/sbin:/usr/bin:/sbin:/bin`, and runs that
   same path on every restart. `lsof` runs as `/usr/sbin/lsof` when it exists.
   If the capturer or any directory above it is not owned by root, or is group
-  or world writable, the broker logs `[security]` lines and the browser shows a
-  standing notice; capture continues. This is the normal case for Homebrew on
+  or world writable, the broker logs `[security]` lines and the toolbar shows a
+  warning icon that opens the details; capture continues. This is the normal case for Homebrew on
   Apple Silicon, where `/opt/homebrew` belongs to your account. The adversary
   is code already running as your account: it could replace the binary and get
   root the next time you start the tool with sudo. Inline mode has no root

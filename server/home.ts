@@ -1,7 +1,8 @@
 // server/home.ts
 // Where the "home airport" sits. Behind NAT the captured source IP is private,
-// so the primary home comes from ONE lookup of the public IP's location per
-// session: ipapi.co, then ipify plus the local GeoIP database, both over HTTPS.
+// so the primary home comes from one lookup of the public IP's location at
+// startup and after an interface switch: ipapi.co, then ipify plus the local
+// GeoIP database, both over HTTPS.
 // NETPORT_HOME_LAT/LNG(/LABEL) skips the lookup entirely.
 
 import type { HomeAirport } from '../src/types.ts';

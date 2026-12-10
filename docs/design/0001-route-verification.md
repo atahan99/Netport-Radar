@@ -2,6 +2,8 @@
 
 Date: 2026-12-07. Status: accepted. Pin moving was superseded by
 [0002-pin-placement.md](0002-pin-placement.md) (flag plus airport codes).
+This note is the design as it was proposed. The pin check as built is
+described in [ARCHITECTURE.md](../../ARCHITECTURE.md#pin-check-and-traceroute).
 
 ## Intent
 
@@ -173,8 +175,8 @@ destination, so the exit-to-destination distance is still bounded by it.
   fixture. `server/scripts/replay.ts` and the NDJSON log are unchanged, so
   exported sessions don't carry `geoCheck` (accepted for v1).
 - Platforms: macOS and Linux (`traceroute -n -q 1 -w 1 -m 30` works on
-  both; resolve the binary via PATH, then `/usr/sbin/traceroute`). Windows
-  hides the button.
+  both; the server runs `/usr/sbin/traceroute` when it exists and looks in
+  `PATH` otherwise). Windows hides the button.
 
 ## Left to implementation
 
@@ -186,6 +188,9 @@ replay fixture with a known-wrong CDN pin.
 
 ## Known limits
 
-- Local TCP-terminating proxies and accelerators (transparent proxies, satellite/cellular PEPs) answer the handshake locally (about 1 ms), which can move a pin that was correct.
-- Checks are one-shot. A flow whose RTT arrives before the home location is resolved is not checked.
+- Local TCP-terminating proxies and accelerators (transparent proxies,
+  satellite/cellular PEPs) answer the handshake locally (about 1 ms), which
+  can flag a pin that was correct.
+- A flow whose RTT arrives before the home location is resolved waits for a
+  later round-trip time.
 - UDP/QUIC flows are never checked.

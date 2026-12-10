@@ -2,8 +2,8 @@
 
 Netport-Radar is a read-only local network monitor: every connection is drawn as
 a flight on a great-circle arc. Capture only reads; the server's own outbound
-traffic is listed in the [README](README.md#what-leaves-the-machine). The
-threat model is in the [README](README.md#security-design) and the accepted
+traffic is listed under [What leaves the machine](docs/security-design.md#what-leaves-the-machine). The
+threat model is in the [security design](docs/security-design.md) and the accepted
 risks in [SECURITY.md](SECURITY.md).
 
 ![Data flow: the root broker captures raw packets and lsof data, streams pcap over a root-only Unix socket to the unprivileged server, which dissects, tracks flows and serves the browser over WebSocket.](docs/architecture.svg)
@@ -135,7 +135,8 @@ that the capturer path is absolute and names the backend's binary, and spawns
 that same path on every restart. `binaryTrust` stats the binary and every
 directory above it (also behind symlinks). If one is not root-owned or is
 group or world writable, the broker logs `[security]` lines and sends a
-`notice` that the client shows as a standing warning; capture continues. Its
+`notice`. The client keeps it as a standing warning: a toolbar icon that
+opens the Warnings tab of the info card. Capture continues. Its
 imports are limited to Node built-ins and project files, and
 `tests/capture-raw.test.ts` keeps third-party packages out.
 
@@ -223,9 +224,6 @@ dimmed Esri imagery. The globe uses the same land, water and border colors: a
 fragment shader in `lib/globe-material.ts` maps the earth texture's luminance
 bands to them. Earth's globe is the night-lights photo.
 
-`resolveTheme` maps the names of removed themes to their successors, and the
-filters store applies it when it rehydrates.
-
 ### Demo mode
 
 `VITE_DEMO=1` swaps the live client for `lib/demo.ts`, which
@@ -235,8 +233,9 @@ simulates flights to fixed, plausible locations per host.
 
 `lib/shortcuts.ts` handles the global keys. `F`, `L`, `G` and `A` are
 ignored while typing, with a modifier held, and on key repeat; `[` and `]` are
-ignored while typing. None of them fire inside an open select or a modal
-dialog. `Esc` always works. `SceneAnnouncer` provides an off-screen description and a live region
+ignored while typing. `?` opens the legend like `L`, and the legend lists the
+keys. None of them fire inside an open select or a modal dialog. `Esc` always
+works. `SceneAnnouncer` provides an off-screen description and a live region
 for the selected flight; the boards are listboxes; `prefers-reduced-motion`
 turns off orbits and flares.
 
@@ -340,8 +339,8 @@ JSON.
 
 - `npm run check` (both tsconfigs, ESLint, vitest) is the gate. CI runs it on
   Linux with Node 24 and Node 22 and on macOS with Node 24, plus `npm run build`, a
-  runtime-dependency `npm audit` and the Playwright smoke test (see
-  [TESTING.md](TESTING.md)).
+  runtime-dependency `npm audit`, the Playwright smoke test and a Docker job
+  that captures real traffic in the image (see [TESTING.md](TESTING.md)).
 - TypeScript is strict everywhere. `src/types.ts` is the protocol definition
   shared by server and client.
 - Frontend imports use the `@/` alias; the server imports `../src/` relatively.
