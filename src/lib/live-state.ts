@@ -124,15 +124,17 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
   }
 }
 
-// Copy only fields the flight already has, with the same primitive type.
-// Object.hasOwn rejects __proto__/constructor, so a patch can't pollute.
+// Copy only fields the flight already has (or the listed optional ones), with the same
+// primitive type. The loop runs over our own field names, never the message's, so a
+// patch cannot name a property to write.
 function applyPatch(lf: LiveFlight, patch: unknown): void {
   if (!isObj(patch)) return;
   const target = lf as unknown as Record<string, unknown>;
-  for (const [k, val] of Object.entries(patch)) {
-    if (k === 'id') continue;
-    const want = Object.hasOwn(OPTIONAL_PATCH_KEYS, k) ? OPTIONAL_PATCH_KEYS[k] : Object.hasOwn(target, k) ? typeof target[k] : null;
-    if (want === null || typeof val !== want) continue;
+  for (const k of new Set([...Object.keys(target), ...Object.keys(OPTIONAL_PATCH_KEYS)])) {
+    if (k === 'id' || !Object.hasOwn(patch, k)) continue;
+    const val = patch[k];
+    const want = Object.hasOwn(OPTIONAL_PATCH_KEYS, k) ? OPTIONAL_PATCH_KEYS[k] : typeof target[k];
+    if (typeof val !== want) continue;
     if (typeof val === 'number' && !Number.isFinite(val)) continue;
     if (FIELD_CHECKS[k] && !FIELD_CHECKS[k](val)) continue;
     target[k] = val;
